@@ -1,0 +1,119 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "listing",
+  "label": "Listing",
+  "description": "The OFFER an archive places into venues to make a thing discoverable. `referent` points at WHAT is offered (a release / raw content / an event); `publisher` is who offers it; `terms` carry license/price; `venues[]` is where it is placed; `mode` mirrors the referent release's outcome mode for venue filtering; `status` tracks maturity. The cross-archive store unit: an archive lists a referent from its own books and another archive discovers, verifies, and acquires it. Graduated from mnem's book-local store card (content/appstore.py) \u2014 the app-store display fields (tagline / difficulty / cost / provocations / wiring) are generalized OUT and stay book-local on the operator's own product card; base.label + base.description carry the human title + summary a foreign catalog needs.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "offer": [
+        "rel:issuedBy",
+        "rel:linksTo",
+        "intent:intendedFor"
+      ],
+      "referent": [
+        "rel:references"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "referent": {
+        "type": "object",
+        "description": "WHAT is listed.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The kind of referent.",
+            "x:enum": [
+              "release",
+              "content",
+              "event"
+            ]
+          },
+          "ref": {
+            "type": "string",
+            "description": "Content-address (kuri) or lookup anchor (anchor_path / uuid) of the referent. For kind=release this is the release's kuri, so the offer is verifiable end-to-end."
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "mode": {
+        "type": "string",
+        "description": "How the referent reaches its consumer \u2014 mirrors the release outcome mode so a venue can filter (a store shows install-mode listings).",
+        "x:enum": [
+          "install",
+          "deploy",
+          "acquire",
+          "fork"
+        ]
+      },
+      "publisher": {
+        "type": "string",
+        "description": "ss58/principal offering the listing. May also be a rel:issuedBy edge."
+      },
+      "terms": {
+        "type": "object",
+        "description": "Distribution terms. license: an SPDX id or a /ytypes/license/ reference; price: an offer {amount, currency}; delivery: whether acquisition grants access to the publisher's copy or replicates an owned copy into the acquirer's archive (naming \u00a73 / syndication \u00a74). Open \u2014 additionalProperties allowed so future terms widen without a break.",
+        "properties": {
+          "license": {
+            "type": "string",
+            "description": "SPDX id or a license-type reference."
+          },
+          "price": {
+            "type": "object",
+            "description": "An offer amount (money as a string to avoid float drift).",
+            "properties": {
+              "amount": {
+                "type": "string",
+                "description": "Decimal amount, as a string."
+              },
+              "currency": {
+                "type": "string",
+                "description": "ISO currency or a credit/token unit."
+              }
+            }
+          },
+          "delivery": {
+            "type": "string",
+            "description": "How acquisition delivers the work: 'grant' = a durable access grant (the bytes stay in the publisher's book); 'replica' = an owned copy pinned into the acquirer's own archive.",
+            "x:enum": [
+              "grant",
+              "replica"
+            ]
+          }
+        }
+      },
+      "venues": {
+        "type": "array",
+        "description": "Venue ids/anchors where this listing is placed (a venue is /ytypes/venue/). Many venues per listing; placement may also be rel:linksTo edges.",
+        "items": {
+          "type": "string"
+        }
+      },
+      "status": {
+        "type": "string",
+        "description": "Listing maturity.",
+        "x:enum": [
+          "planned",
+          "alpha",
+          "beta",
+          "live"
+        ]
+      }
+    },
+    "required": [
+      "referent"
+    ]
+  }
+}

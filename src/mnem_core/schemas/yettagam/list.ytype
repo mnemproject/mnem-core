@@ -1,0 +1,140 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.1.0",
+  "$role": "type-definition",
+  "name": "list",
+  "label": "List",
+  "description": "list of yobj",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "description": "List of yobj references of the specified type",
+        "x:ui": {
+          "group": "List Items",
+          "widget": "list-editor",
+          "order": 5,
+          "addLabel": "Add Item",
+          "help": "Add objects to this list"
+        },
+        "items": {
+          "type": "object",
+          "properties": {
+            "yobj_name": {
+              "type": "string",
+              "description": "Name/identifier of the referenced object",
+              "x:ui": {
+                "widget": "text",
+                "order": 1,
+                "placeholder": "Enter object name"
+              }
+            },
+            "ytype": {
+              "type": "string",
+              "description": "Type of the referenced object",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 2,
+                "readonly": true
+              }
+            },
+            "ytype_name": {
+              "type": "string",
+              "description": "Name of the referenced object type",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 3,
+                "readonly": true
+              }
+            },
+            "ytype_label": {
+              "type": "string",
+              "description": "Label of the referenced object type",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 4,
+                "readonly": true
+              }
+            },
+            "yobj": {
+              "type": "string",
+              "description": "Path to the referenced yobj",
+              "x:ui": {
+                "widget": "object-selector",
+                "order": 5
+              }
+            },
+            "yobj_label": {
+              "type": "string",
+              "description": "Label of the referenced object",
+              "readOnly": true,
+              "x:autoAssign": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 6,
+                "readonly": true
+              }
+            },
+            "order": {
+              "type": "integer",
+              "description": "Optional ordering position in the list",
+              "minimum": 0,
+              "x:ui": {
+                "widget": "number",
+                "order": 7
+              }
+            },
+            "leaf_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Leaf accounting for a referenced SUB-LIST: that sub-list's own `leaf_count`, copied verbatim so this list can be recomputed without reading its children. Emitted only for an item that references a list, and only when that sub-list's count is KNOWN. Absent on an item referencing a non-list yObj (which counts as exactly 1 leaf), and absent when the sub-list's count is unknown.",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "number",
+                "order": 8,
+                "readonly": true
+              }
+            }
+          },
+          "required": [
+            "yobj_name",
+            "ytype",
+            "ytype_name",
+            "ytype_label",
+            "yobj",
+            "yobj_label"
+          ]
+        }
+      },
+      "leaf_count": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Total number of NON-LIST yObjs in the subtree rooted at this list \u2014 a materialized fold over this list's own item entries, never an incremented counter. ABSENT means unknown: either this list predates 2.1.0, or some descendant's count is unknown. Absent never means zero.",
+        "readOnly": true,
+        "x:ui": {
+          "group": "List Items",
+          "widget": "number",
+          "order": 6,
+          "readonly": true,
+          "help": "Non-list yObjs beneath this folder (maintained by the writer)"
+        }
+      }
+    },
+    "required": [
+      "items"
+    ]
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "milestone",
+  "label": "Milestone",
+  "description": "A named target state on the way to a north star, defined by a verifiable predicate over the book. A milestone is an INSTANCE (a project has many — 'script lock', 'contract signed'), not a type-family; specific milestones are values, not subtypes. It does triple duty: it marks progress, its completion is anchored for an immutable history (completion_anchor), and reaching it can unlock the next slice of structure. Predicates are structural and checkable; aesthetic done-ness is the operator's, never the milestone's. Relations (aims at its north star, enables the next milestone or a structure step) are base graph edges (intent:achieves, cause:enables, cause:prerequisite), not fields.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "progression": [
+        "intent:achieves",
+        "cause:enables",
+        "cause:prerequisite"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "string",
+        "description": "The state this milestone represents, named plainly (e.g. 'script lock', 'contract signed', 'prototype working'). The one field every milestone has."
+      },
+      "predicate": {
+        "type": "string",
+        "description": "The verifiable condition over the book that defines completion — structural and checkable (e.g. 'an approved draft exists in /script'). A human- or machine-evaluable statement, not an aesthetic judgement."
+      },
+      "status": {
+        "type": "string",
+        "description": "Lifecycle of this milestone instance. x:enum is a hint.",
+        "x:enum": [
+          "pending",
+          "met",
+          "superseded"
+        ]
+      },
+      "met_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When completion was recorded."
+      },
+      "completion_anchor": {
+        "type": "string",
+        "description": "Reference to the content/chain anchor attesting completion (e.g. a content-address or on-chain commit reference) — the immutable provenance of reaching this milestone. Generic: the scheme is the site's choice."
+      },
+      "sequence": {
+        "type": "integer",
+        "description": "Optional ordering hint among a book's milestones (1-based)."
+      }
+    },
+    "required": [
+      "target"
+    ]
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "taxonomy",
+  "label": "Folder Taxonomy",
+  "description": "One immutable, additive-only version of a folder taxonomy",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the object (used in path)"
+      },
+      "label": {
+        "type": "string",
+        "description": "Human-readable label"
+      },
+      "description": {
+        "type": "string",
+        "description": "Description of the object"
+      },
+      "uuid": {
+        "type": "string",
+        "description": "Unique identifier for the object"
+      },
+      "domain": {
+        "type": "string",
+        "description": "Book domain this taxonomy lineage belongs to (e.g. real-estate)"
+      },
+      "version": {
+        "type": "integer",
+        "description": "Taxonomy version number (1-based, append-only)"
+      },
+      "prior_version": {
+        "type": "integer",
+        "description": "Version this one extends"
+      },
+      "change_summary": {
+        "type": "string",
+        "description": "What this version added"
+      },
+      "nodes": {
+        "type": "array",
+        "description": "Every folder path in the taxonomy; paths are never removed or renamed",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Logical folder path (may contain {placeholder} segments)"
+            },
+            "label": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "deprecated": {
+              "type": "boolean",
+              "description": "Hidden from selection; never removed"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    "required": [
+      "version",
+      "nodes"
+    ]
+  }
+}

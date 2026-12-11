@@ -1,0 +1,96 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "3.1.0",
+  "$role": "type-definition",
+  "name": "device",
+  "label": "Device",
+  "description": "A physical device the operator runs software on or seals keys on \u2014 the devices/ inventory folder. ONE concrete type discriminated by device_kind (compute_host | key_custody | peripheral | other); kind-specific fields are optional. Inherits make/model/serial from hardware. Physical placement is a spatial:within edge to a location (no location scalar). NOTE: a hard disk is STORAGE (storage_kind=harddisk), not a device \u2014 function decides the folder, and a thing is catalogued once. Adds optional compute_host facts cpu / cores / memory_bytes (auto-fillable from the host) so the inventory can answer 'what is this machine'.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/hardware/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "device_kind": {
+        "type": "string",
+        "description": "What this device is",
+        "x:enum": [
+          "compute_host",
+          "key_custody",
+          "peripheral",
+          "other"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "description": "Device status",
+        "x:enum": [
+          "active",
+          "spare",
+          "retired",
+          "lost"
+        ]
+      },
+      "hostname": {
+        "type": "string",
+        "description": "compute_host: network hostname"
+      },
+      "os": {
+        "type": "string",
+        "description": "compute_host: operating system"
+      },
+      "roles": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "compute_host: convenience tags for what runs here; AUTHORITATIVE node-role identity lives on the service that runs_on this device (custody:runsOn)"
+      },
+      "provider": {
+        "type": "string",
+        "description": "compute_host: cloud provider, if a cloud instance",
+        "x:enum": [
+          "gcp",
+          "aws",
+          "azure",
+          "on-prem",
+          "local",
+          "other"
+        ]
+      },
+      "provider_ref": {
+        "type": "string",
+        "description": "compute_host: provider instance reference (id / self-link)"
+      },
+      "firmware_version": {
+        "type": "string",
+        "description": "key_custody: firmware version of the hardware wallet / HSM"
+      },
+      "secure_element": {
+        "type": "string",
+        "description": "key_custody: secure-element type or identifier (never key material)"
+      },
+      "cpu": {
+        "type": "string",
+        "description": "compute_host: CPU model/description (free-form, e.g. 'Apple M3 Max')"
+      },
+      "cores": {
+        "type": "number",
+        "description": "compute_host: logical CPU core count"
+      },
+      "memory_bytes": {
+        "type": "number",
+        "description": "compute_host: total RAM in bytes"
+      }
+    },
+    "required": [
+      "device_kind"
+    ]
+  }
+}

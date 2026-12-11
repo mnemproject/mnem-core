@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mnem-core"
+version = "0.17.0"   # keep equal to src/mnem_core/__init__.py (tests/test_smoke.py checks it)
+description = "mnem-core: the protocol library shared by the Archivist, the Reading Room and mnem cloud"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+# The archivist's own packages say >=3.11 and its venvs run 3.14; core keeps the floor.
+requires-python = ">=3.11"
+# Measured with scripts/measure_deps.py over the 84 files of the plan's import closure (Appendix A): the only
+# module-level third-party import is `cryptography`; blake3 and certifi are imported lazily but
+# are needed on every normal path, and the archivist's mnem-content pins them the same way.
+dependencies = ["blake3>=0.4", "cryptography>=50", "certifi>=2024"]  # cryptography>=50: ML-KEM (keywrap v2)
+
+[project.optional-dependencies]
+# Lazy imports found by the measurement; each is optional by design.
+schema = ["jsonschema>=4"]                                   # content.schema
+media = ["Pillow>=10", "pillow-heif>=0.16"]                  # content.media_meta
+chain = ["substrate-interface>=1.7", "scalecodec>=1.2"]      # mnembook.*, pqbind, reqauth, code_release, seed_words, ...
+gcs = ["google-cloud-storage>=2", "google-crc32c>=1"]        # content.cloud_store, app_session
+http = ["urllib3>=2"]                                        # content.http_pool
+test = ["pytest>=8", "jsonschema>=4", "qrcode[pil]>=7", "substrate-interface>=1.7", "scalecodec>=1.2"]  # the chain tests
+build = ["build>=1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# Runtime-loaded DATA that moves with the modules (plan Appendix A, "Data that moves with them").
+# Declared now so a wheel built after the data lands carries it; empty globs match nothing.
+[tool.setuptools.package-data]
+mnem_core = ["schemas/*", "schemas/**/*", "taxonomies/*", "taxonomies/**/*", "wordlists/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

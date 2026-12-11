@@ -1,0 +1,104 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "venue",
+  "label": "Venue",
+  "description": "Type for venue content",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the venue (will be used in path)",
+        "x:pattern": "^[a-zA-Z0-9_-]+$",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "Enter venue name",
+          "help": "Unique identifier for this venue (alphanumeric, dash, underscore)"
+        }
+      },
+      "label": {
+        "type": "string",
+        "description": "Human-readable label for the venue",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "Enter display name",
+          "help": "A readable name for displaying this venue"
+        }
+      },
+      "description": {
+        "type": "string",
+        "description": "Description of the venue",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "textarea",
+          "order": 3,
+          "rows": 3,
+          "placeholder": "Describe this venue..."
+        }
+      },
+      "timezone": {
+        "type": "string",
+        "description": "Timezone of the venue",
+        "x:pattern": "^[+-][0-1][0-9]:[0-5][0-9]$",
+        "x:ui": {
+          "group": "Location Information",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "Enter timezone offset",
+          "help": "Timezone offset in format +/-HH:MM (e.g. +01:00)"
+        }
+      },
+      "street": {
+        "type": "string",
+        "description": "Street address of the venue",
+        "x:ui": {
+          "group": "Location Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "Enter street address"
+        }
+      },
+      "city": {
+        "type": "string",
+        "description": "City where the venue is located",
+        "x:ui": {
+          "group": "Location Information",
+          "widget": "text",
+          "order": 3,
+          "placeholder": "Enter city name"
+        }
+      },
+      "country": {
+        "type": "string",
+        "description": "Country where the venue is located",
+        "x:ui": {
+          "group": "Location Information",
+          "widget": "text",
+          "order": 4,
+          "placeholder": "Enter country name"
+        }
+      }
+    },
+    "required": [
+      "timezone",
+      "street",
+      "city",
+      "country"
+    ]
+  }
+}

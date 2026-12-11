@@ -1,0 +1,375 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.2.0",
+  "$role": "type-definition",
+  "name": "identity",
+  "label": "Identity",
+  "description": "One person's identity in a directory: name, email, every address they sign with (with its status), projects and profile \u2014 the directory's whoami. Stored ONCE, as a SEALED document (only key-holders can read it), and pointed to by an actant record; every address entry links to that actant, so an update writes one new document and every address resolves to it. The only place a person's name, email or address list lives: the records that point here carry none of it, because a book's folder names are readable by anyone who can read its storage. 1.1.0: a person may be in a directory before they have any address (`addresses` may be empty: a custodian adds them, they join later), and optional `slug` gives the person a readable, URL-safe name, fixed once made. 1.2.0: each address entry may say which machine it belongs to (`machine`, the name of the machine record that lists it) or that it is the person's root address (`root: true`, which names no machine); the machine record's own address list stays the one source, and a writer checks the two never disagree.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "handle": {
+        "type": "string",
+        "description": "The person's opaque handle in the directory: the name of the actant record that points to this document. Carries nothing personal; how it is derived is the directory's business (mnem: a keyed hash of the first address).",
+        "x:ui": {
+          "group": "Identity",
+          "widget": "text",
+          "order": 1
+        }
+      },
+      "first_name": {
+        "type": "string",
+        "description": "Given name.",
+        "x:ui": {
+          "group": "Identity",
+          "widget": "text",
+          "order": 2
+        }
+      },
+      "last_name": {
+        "type": "string",
+        "description": "Family name. Optional: not every name has one.",
+        "x:ui": {
+          "group": "Identity",
+          "widget": "text",
+          "order": 3
+        }
+      },
+      "full_name": {
+        "type": "string",
+        "description": "The name as the person wants it shown in full, when it is not simply first + last (a single name, a different order).",
+        "x:ui": {
+          "group": "Identity",
+          "widget": "text",
+          "order": 4
+        }
+      },
+      "email": {
+        "type": "string",
+        "format": "email",
+        "description": "The person's email address.",
+        "x:ui": {
+          "group": "Contact",
+          "widget": "text",
+          "order": 5
+        }
+      },
+      "email_confirmed": {
+        "type": "boolean",
+        "description": "Whether the custodian (or a verification step) has confirmed `email`.",
+        "x:ui": {
+          "group": "Contact",
+          "widget": "checkbox",
+          "order": 6
+        }
+      },
+      "addresses": {
+        "type": "array",
+        "minItems": 0,
+        "items": {
+          "type": "object",
+          "description": "One address (or device key) this person signs with, and what has happened to it.",
+          "properties": {
+            "address": {
+              "type": "string",
+              "description": "The address, e.g. an ss58 string."
+            },
+            "status": {
+              "type": "string",
+              "description": "Where this address stands. A hint, not an enforced enum.",
+              "x:enum": [
+                "pending",
+                "active",
+                "revoked",
+                "rotated"
+              ]
+            },
+            "device": {
+              "type": "string",
+              "description": "A label for the device or use this address is for, in the person's own words (e.g. `laptop`)."
+            },
+            "principal_book": {
+              "type": "object",
+              "description": "The actant's own principal book, when it has one.",
+              "properties": {
+                "uuid": {
+                  "type": "string",
+                  "description": "The book's uuid"
+                },
+                "channel": {
+                  "type": "integer",
+                  "description": "The chain channel the book is anchored on"
+                }
+              },
+              "required": [
+                "uuid",
+                "channel"
+              ]
+            },
+            "added_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When this address was added."
+            },
+            "changed_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When its status last changed."
+            },
+            "via": {
+              "type": "string",
+              "description": "How it was added or changed: `join`, `request`, `custodian`, `backfill`. A hint.",
+              "x:enum": [
+                "join",
+                "request",
+                "custodian",
+                "backfill"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why its status changed, in words (e.g. `lost device`)."
+            },
+            "request": {
+              "type": "string",
+              "description": "The uuid of the request that made the change, when one did."
+            },
+            "machine": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The name of the machine record that lists this address. A pointer, not a copy: the machine record's own address list is the one source of which machine an address belongs to, and a writer must keep the two in agreement (an entry may not name a machine whose record does not list the address, and a machine may not list an address whose entry here does not name it). An agent's address names the machine the agent sits under. Absent for the root address and for an address that belongs to no machine record. Never present together with `root`."
+            },
+            "root": {
+              "type": "boolean",
+              "const": true,
+              "description": "True only on the person's root address, the one made from their recovery words. It names no machine and no machine record lists it. Written only when true; there is no `root: false`. At most one entry carries it (a rule for writers). Never present together with `machine`."
+            }
+          },
+          "required": [
+            "address",
+            "status"
+          ],
+          "not": {
+            "required": [
+              "machine",
+              "root"
+            ]
+          }
+        },
+        "description": "Every address this person signs with, with its status. The ONE record of a person's addresses: revoking an address marks it here, it is never deleted. A directory, never a permission \u2014 the chain decides what a key may do. May be empty: a person can be in the directory before they have any address, and their first address is added here when they join. 1.2.0: an entry's optional `machine` and `root` say where the address sits (see those fields); the machine record's own address list is the source, and the two must agree.",
+        "x:ui": {
+          "group": "Addresses",
+          "widget": "table",
+          "order": 7
+        }
+      },
+      "projects": {
+        "type": "array",
+        "description": "Projects the person holds roles on.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "description": "The project's identifier."
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Role names, in the site's own vocabulary."
+            }
+          },
+          "required": [
+            "project_id"
+          ]
+        },
+        "x:ui": {
+          "group": "Projects",
+          "widget": "table",
+          "order": 8
+        }
+      },
+      "status": {
+        "type": "string",
+        "description": "Whether the person is active. A hint, not an enforced enum.",
+        "x:enum": [
+          "active",
+          "suspended",
+          "revoked"
+        ],
+        "x:ui": {
+          "group": "Identity",
+          "widget": "select",
+          "order": 9
+        }
+      },
+      "updated_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When this version of the document was written.",
+        "x:ui": {
+          "group": "Provenance",
+          "widget": "text",
+          "order": 30
+        }
+      },
+      "updated_by": {
+        "type": "string",
+        "description": "The address that wrote this version (a custodian, or the person through an approved request).",
+        "x:ui": {
+          "group": "Provenance",
+          "widget": "text",
+          "order": 31
+        }
+      },
+      "request": {
+        "type": "string",
+        "description": "The uuid of the request this version answers, when one did.",
+        "x:ui": {
+          "group": "Provenance",
+          "widget": "text",
+          "order": 32
+        }
+      },
+      "genesis": {
+        "type": "string",
+        "description": "The genesis hash of the chain the addresses belong to, `0x` + 64 lowercase hex.",
+        "pattern": "^0x[0-9a-f]{64}$",
+        "x:ui": {
+          "group": "Chain",
+          "widget": "text",
+          "order": 40
+        }
+      },
+      "deployment": {
+        "type": "string",
+        "description": "The name of the Metarium deployment, e.g. `mummai`. A human name for `genesis`; `genesis` is the identity.",
+        "x:ui": {
+          "group": "Chain",
+          "widget": "text",
+          "order": 41
+        }
+      },
+      "role": {
+        "type": "string",
+        "description": "What this actant is, in the deployment's own words. Free text on purpose: one site's roles must never make another site's records invalid.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "text",
+          "order": 10
+        }
+      },
+      "title": {
+        "type": "string",
+        "description": "A job title or honorific, free text.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "text",
+          "order": 11
+        }
+      },
+      "bio": {
+        "type": "string",
+        "description": "A paragraph about the actant.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "textarea",
+          "order": 12
+        }
+      },
+      "statement": {
+        "type": "string",
+        "description": "The actant's own words about their work.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "textarea",
+          "order": 13
+        }
+      },
+      "practice": {
+        "type": "string",
+        "description": "What the actant makes or does.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "text",
+          "order": 14
+        }
+      },
+      "photo": {
+        "type": "string",
+        "description": "Lookup path to an `/ytypes/image/` yObj \u2014 NOT a URL and not bytes. The image yObj carries `dimensions` and `thumbnail` and points at the stored bytes through its own `source`, so every hop stays a logical path and no storage location enters this record.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "media",
+          "order": 15
+        }
+      },
+      "links": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Links the actant wants to be found at \u2014 a homepage, a profile elsewhere. Free strings rather than validated URLs, so a handle is not refused for not being one. Unnamed by platform on purpose: naming platforms would put a brand in a sealed schema.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "list",
+          "order": 16
+        }
+      },
+      "location": {
+        "type": "string",
+        "description": "Where the actant is, as coarsely or precisely as they choose to say. Free text.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "text",
+          "order": 17
+        }
+      },
+      "timezone": {
+        "type": "string",
+        "description": "IANA time zone name, e.g. `Asia/Singapore`, for rendering the actant's clocks.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "text",
+          "order": 18
+        }
+      },
+      "preferred_contact": {
+        "type": "string",
+        "description": "How this actant prefers to be reached \u2014 free text.",
+        "x:ui": {
+          "group": "Profile",
+          "widget": "text",
+          "order": 19
+        }
+      },
+      "slug": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+        "maxLength": 63,
+        "description": "The person's readable, URL-safe name within the directory, e.g. `ada-lovelace`: lowercase ASCII letters and digits in runs joined by single hyphens, at most 63 characters. Fixed once made: it is never changed, never re-derived from a later name change and never replaced by one. Unique within its directory, and never reused for another person. Personal: it lives only here, in the sealed identity, and never in a path, a handle or a pointer record.",
+        "x:ui": {
+          "group": "Identity",
+          "widget": "text",
+          "order": 20
+        }
+      }
+    },
+    "required": [
+      "handle",
+      "addresses",
+      "updated_at"
+    ]
+  }
+}

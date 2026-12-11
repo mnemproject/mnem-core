@@ -1,0 +1,127 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "publication",
+  "label": "Publication",
+  "description": "The general syndication unit \u2014 the temporal envelope an entity writes when it makes something public. Agnostic to WHAT it points at (a release, image, video, site, event, post, podcast episode \u2026): `referent` is a pointer, the publication is temporal metadata around it. `when` is the anchor the temporal feeds sort on \u2014 Calendar carries publications with when \u2265 now, Timeline with when \u2264 now, and a publication rolls from one to the other as time crosses `when` (no republish). A platform subscribes to `publication` (by referent yType / facet) and carries every emission uniformly. Generalized from mnem's book-local publication ledger; the specific emission mechanisms (IPFS egress, an RSS item, a signed on-chain anchor) are subtypes.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "temporal": [
+        "temporal:before",
+        "temporal:after",
+        "temporal:during"
+      ],
+      "reference": [
+        "rel:references"
+      ],
+      "attribution": [
+        "rel:issuedBy",
+        "intent:intendedFor"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "when": {
+        "type": "string",
+        "description": "ISO-8601 datetime the publication is anchored at \u2014 the sort key for the temporal feeds. For a post = publish time; for a scheduled event = the event time. The Calendar/Timeline pivot is `now` vs this value."
+      },
+      "publisher": {
+        "type": "string",
+        "description": "The publishing entity (ss58 / principal / entity anchor). May be omitted (implied by the log's owner) or a rel:issuedBy edge."
+      },
+      "referent": {
+        "type": "object",
+        "description": "WHAT was published \u2014 a pointer to any yType.",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "Content-address (kuri) or lookup anchor of the referent."
+          },
+          "ytype": {
+            "type": "string",
+            "description": "The referent's type path (e.g. /ytypes/release/, /ytypes/video/) \u2014 lets a platform subscribe by type."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Coarse category hint (open \u2014 any published thing).",
+            "x:enum": [
+              "release",
+              "content",
+              "event",
+              "image",
+              "video",
+              "audio",
+              "document",
+              "site",
+              "post",
+              "episode"
+            ]
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      },
+      "terms": {
+        "type": "object",
+        "description": "Distribution terms for a paid publication. license: SPDX id or a /ytypes/license/ reference; price {amount, currency}; delivery grant|replica (access vs an owned copy). Open \u2014 same shape as release.terms / listing.terms.",
+        "properties": {
+          "license": {
+            "type": "string",
+            "description": "SPDX id or a license-type reference."
+          },
+          "price": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": "string",
+                "description": "Decimal amount, as a string."
+              },
+              "currency": {
+                "type": "string",
+                "description": "ISO currency or a credit/token unit."
+              }
+            }
+          },
+          "delivery": {
+            "type": "string",
+            "x:enum": [
+              "grant",
+              "replica"
+            ],
+            "description": "grant = durable access; replica = an owned copy into the acquirer's archive."
+          }
+        }
+      },
+      "visibility": {
+        "type": "string",
+        "description": "Who the publication is carried to. public = platform-subscribable; unlisted = reachable by link only; group = seat/roster-scoped; private = not a publication for carriage (envelope reused, zero reach).",
+        "x:enum": [
+          "public",
+          "unlisted",
+          "group",
+          "private"
+        ]
+      },
+      "venues": {
+        "type": "array",
+        "description": "Venue ids/anchors this publication is syndicated to (/ytypes/venue/). May also be rel:references edges.",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "when"
+    ]
+  }
+}

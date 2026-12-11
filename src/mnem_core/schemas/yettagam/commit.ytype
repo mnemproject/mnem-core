@@ -1,0 +1,257 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.4.0",
+  "$role": "type-definition",
+  "name": "commit",
+  "label": "Commit",
+  "description": "a content-versioning commit: one whole-book root transition recorded as a content-addressed changelog \u2014 the document deltas of the write, the folder kuris that moved, a link to the previous commit (an auditable chain), a global per-book sequence, and the cumulative + delta content sizes. transport-neutral: it records what changed and the root it produced, independent of how the write was signed or stored. absent links (the first commit) are omitted, never null. v2.1.0 (additive): an optionally SIGNED summary \u2014 signer + signature (over the canonical JSON without the signature field) and the action-log's actions_count \u2014 so a book's history is attributable object-by-object with no database. v2.2.0 (additive): the committer's git-style summary object (title / body / refs). v2.3.0 (additive): the per-commit POLICY STAMP \u2014 the channel commit policy this commit was built under ({granularity, checkpoint_n, write_model}), so a verifier walking the chain years later knows which rules governed each commit without replaying the policy thread (offline-auditable \u2014 a clone without chain access reads the rules off the commit); and summary.refs admits 'commit:<kuri>' naming a commit in ANOTHER book this one happens-after (cross-book causal ordering). v2.4.0 (additive, post-quantum): signatures[] carries further signatures by scheme (e.g. ML-DSA-87 beside the sr25519 signature), each over the canonical JSON WITHOUT signature and signatures; the top-level sr25519 signature keeps its meaning (canonical JSON without signature, so it also covers signatures[]) and older verifiers keep working. An ML-DSA-87 entry counts only if its key is bound to the signer where the verifier trusts the binding.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "ytype": {
+        "type": "string",
+        "description": "virtual path to the type definition",
+        "readOnly": true
+      },
+      "ytype_label": {
+        "type": "string",
+        "description": "label of the type",
+        "readOnly": true
+      },
+      "name": {
+        "type": "string",
+        "x:pattern": "^[a-zA-Z0-9_-]+$",
+        "description": "commit name (used in path)"
+      },
+      "label": {
+        "type": "string",
+        "description": "human-readable label for the commit"
+      },
+      "description": {
+        "type": "string",
+        "description": "description of the commit"
+      },
+      "uuid": {
+        "type": "string",
+        "format": "uuid",
+        "description": "deterministic identifier for the commit"
+      },
+      "seq": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "global per-book commit sequence, monotonic across all writers"
+      },
+      "committed_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "when the commit was made (iso-8601)"
+      },
+      "root_kuri": {
+        "type": "string",
+        "x:pattern": "^blake3://[a-f0-9]{64}$",
+        "description": "whole-book root kuri this commit produced"
+      },
+      "from_root_kuri": {
+        "type": "string",
+        "x:pattern": "^blake3://[a-f0-9]{64}$",
+        "description": "root kuri before this commit; omitted on the first commit"
+      },
+      "previous_commit_kuri": {
+        "type": "string",
+        "x:pattern": "^blake3://[a-f0-9]{64}$",
+        "description": "kuri of the previous commit; omitted on the first commit"
+      },
+      "size_bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "cumulative whole-book content size after this commit"
+      },
+      "size_delta_bytes": {
+        "type": "integer",
+        "description": "net content-size change of this commit (may be negative)"
+      },
+      "actions_count": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "how many recorded action-log actions produced this transition; omitted for a closure-driven write"
+      },
+      "signer": {
+        "type": "string",
+        "description": "ss58 address of the actant that signed this summary; omitted when unsigned"
+      },
+      "signature": {
+        "type": "string",
+        "x:pattern": "^[a-f0-9]+$",
+        "description": "sr25519 signature (hex) over the canonical JSON of this commit WITHOUT the signature field; omitted when unsigned"
+      },
+      "documents": {
+        "type": "array",
+        "description": "leaf (file) deltas in this commit",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "logical path of the leaf"
+            },
+            "kuri": {
+              "type": "string",
+              "x:pattern": "^blake3://[a-f0-9]{64}$",
+              "description": "content address of the leaf"
+            },
+            "change": {
+              "type": "string",
+              "description": "kind of change",
+              "x:enum": [
+                "added",
+                "modified",
+                "removed"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "change"
+          ]
+        }
+      },
+      "changed": {
+        "type": "array",
+        "description": "folder list-yobj kuris that moved (the cascade)",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "folder path"
+            },
+            "kuri": {
+              "type": "string",
+              "x:pattern": "^blake3://[a-f0-9]{64}$",
+              "description": "new folder kuri"
+            },
+            "previous_kuri": {
+              "type": "string",
+              "x:pattern": "^blake3://[a-f0-9]{64}$",
+              "description": "prior folder kuri; omitted if newly created"
+            }
+          },
+          "required": [
+            "path",
+            "kuri"
+          ]
+        }
+      },
+      "summary": {
+        "type": "object",
+        "description": "the COMMITTER's account of this root transition, in the shape of a git/PR commit message: a one-line title, an optional body (motivation, what+why), and optional refs naming what the commit acts on \u2014 request-book uuids first (e.g. 'request:<uuid>'), so a commit fulfilling a governance ask closes the audit trail object-to-object, and 'commit:<kuri>' for a commit in another book this one happens-after (cross-book ordering); omitted on machine-generated commits",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "one-line imperative subject (git's subject line)"
+          },
+          "body": {
+            "type": "string",
+            "description": "plain-text motivation / what+why; may be multi-paragraph"
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "references this commit acts on \u2014 'request:<uuid>' for request-book asks, 'commit:<kuri>' naming a commit in ANOTHER book this one happens-after (cross-book causal ordering), 'pr:<n>', or free-form handles"
+          }
+        }
+      },
+      "policy": {
+        "type": "object",
+        "description": "the per-commit POLICY STAMP: the channel commit policy this commit was built under. Audit authority for history (the chain struct is the wall, /policy/commit the instruction): policies change mid-history, and the stamp lets a verifier \u2014 including an offline clone with no chain access \u2014 know which rules governed each commit without replaying the policy thread. Optional: legacy commits and pre-stamp writers omit it.",
+        "required": [
+          "granularity",
+          "checkpoint_n",
+          "write_model"
+        ],
+        "properties": {
+          "granularity": {
+            "type": "string",
+            "x:enum": [
+              "minimal",
+              "content",
+              "detailed",
+              "adhoc"
+            ],
+            "description": "the channel's granularity tier in force at commit time \u2014 what rode the anchor (minimal: commit+root only; content: changed leaves; detailed: leaves + changed folder list-yObjs; adhoc: the legacy shape). Lowercase declaration; the chain enum is authoritative."
+          },
+          "checkpoint_n": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "the checkpoint window in force (every_n_commits): how many book commits share one chain anchor. 1 = per-update anchoring (the default \u2014 chain truth per update, no unattested gap)."
+          },
+          "write_model": {
+            "type": "string",
+            "x:enum": [
+              "every_actant",
+              "single_committer"
+            ],
+            "description": "who may advance the root at commit time \u2014 every_actant (any channel actant) or single_committer (the channel names an authorized committer; all other writers go via a pull request)."
+          }
+        }
+      },
+      "signatures": {
+        "type": "array",
+        "description": "Additional signatures over this commit, one per scheme. Message bytes: the canonical JSON of the commit WITHOUT the signature and signatures fields, built exactly as the v2.1.0 signature message (YIP-0018): keys sorted, separators (\",\", \":\") with no whitespace, non-ASCII written as \\uXXXX escapes (this differs from YIP-0036, which is UTF-8) \u2014 byte-identical to Python json.dumps(obj, sort_keys=True, separators=(\",\", \":\")) with its default ensure_ascii=True (lowercase hex, characters above U+FFFF as UTF-16 surrogate pairs, control characters escaped as Python does). The top-level signer is set before the entries are signed and is inside their message; each entry's signer equals the top-level signer. ml-dsa-87 is pure ML-DSA (FIPS 204) with context string \"yettagam-commit/v1\". Signing order for a hybrid commit: every entry here first, then the top-level sr25519 signature, whose message excludes only signature and so also binds these. A verifier checks the entries for schemes it knows and ignores the rest. An ml-dsa-87 entry counts only if its key (the in-band public_key, or, when that is omitted, the key bound to signer) is a key bound to signer where the verifier trusts the binding (address bound_keys[] with an authoritative bound_in, e.g. the chain); the in-band public_key is a lookup hint. A policy that requires a scheme (e.g. ml-dsa-87 after a post-quantum cutover) refuses a commit without a counting entry for it. A commit with signatures[] but no top-level signature reads as unsigned to a pre-2.4.0 verifier.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "scheme": {
+              "type": "string",
+              "description": "Signature scheme",
+              "x:enum": [
+                "ml-dsa-87",
+                "sr25519",
+                "ed25519",
+                "other"
+              ]
+            },
+            "signer": {
+              "type": "string",
+              "description": "ss58 address of the account the key acts for"
+            },
+            "public_key": {
+              "type": "string",
+              "x:pattern": "^[a-f0-9]+$",
+              "description": "Signing public key, hex (needed for ml-dsa-87, 2,592 bytes)"
+            },
+            "signature": {
+              "type": "string",
+              "x:pattern": "^[a-f0-9]+$",
+              "description": "Signature, hex"
+            }
+          },
+          "required": [
+            "scheme",
+            "signer",
+            "signature"
+          ]
+        }
+      }
+    },
+    "required": [
+      "seq",
+      "committed_at",
+      "root_kuri"
+    ]
+  }
+}

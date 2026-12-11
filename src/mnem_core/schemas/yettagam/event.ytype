@@ -1,0 +1,75 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "event",
+  "label": "Event",
+  "description": "A real-world happening records refer to: an outing, a meeting, a ceremony, a performance. Its place is an edge (spatial:within a location), the people there are edges (rel:party), and the photos, videos and collections from it point at it with temporal:during. Not an announcement: a listing or publication of kind event advertises one, and an rsvp answers one.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "place": [
+        "spatial:within"
+      ],
+      "attendance": [
+        "rel:party"
+      ],
+      "temporal": [
+        "temporal:before",
+        "temporal:after",
+        "temporal:during"
+      ],
+      "identity": [
+        "owl:sameAs",
+        "skos:exactMatch",
+        "skos:closeMatch"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "starts_at": {
+        "type": "string",
+        "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])(T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d(\\.\\d+)?)?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)?)?$",
+        "description": "When it began: a full ISO-8601 date (2026-12-03) when only the day is known, else a date-time (2026-12-03T10:00, optional seconds and offset). A date-time without an offset is local time in `timezone`. Year- or month-only precision is not supported in 1.0.0."
+      },
+      "ends_at": {
+        "type": "string",
+        "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])(T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d(\\.\\d+)?)?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)?)?$",
+        "description": "When it ended, in the same form as starts_at; absent when unknown or a single moment"
+      },
+      "timezone": {
+        "type": "string",
+        "description": "IANA time zone where it happened (e.g. Asia/Singapore)"
+      },
+      "canonical_key": {
+        "type": "string",
+        "description": "Stable key used to find this record again before minting a new one (the name, normalised)"
+      },
+      "aliases": {
+        "type": "array",
+        "description": "Other names this record is known by; matched with canonical_key before minting",
+        "items": {
+          "type": "string"
+        }
+      },
+      "first_evidence_path": {
+        "type": "string",
+        "description": "Lookup path of the record this one was first identified in, or a metarium:// URI when that record is in another book"
+      },
+      "absorbed_by": {
+        "type": "string",
+        "description": "uuid of the record this one was merged into (a duplicate is retired with a pointer, never deleted)"
+      }
+    },
+    "required": [
+      "starts_at"
+    ]
+  }
+}

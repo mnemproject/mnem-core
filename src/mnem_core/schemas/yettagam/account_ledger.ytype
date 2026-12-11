@@ -1,0 +1,162 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "account_ledger",
+  "label": "Ledger Account",
+  "description": "A financial stateful item: a ledger with balance + reconciliation; entries are the evidence documents",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/account/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "currency": {
+        "type": "string",
+        "description": "Native currency of this account (may differ from the book currency)"
+      },
+      "balance": {
+        "type": "object",
+        "description": "DERIVED outstanding balance (the parent-path rollup), in native and book currency",
+        "properties": {
+          "native": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "number"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "currency"
+            ]
+          },
+          "book": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "number"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "currency"
+            ]
+          }
+        }
+      },
+      "reconciliation": {
+        "type": "array",
+        "description": "Which settlement clears which charge(s), by evidence lookup path",
+        "items": {
+          "type": "object",
+          "properties": {
+            "settlement": {
+              "type": "string"
+            },
+            "charges": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "settlement",
+            "charges"
+          ]
+        }
+      },
+      "adjustments": {
+        "type": "array",
+        "description": "Non-document ledger entries: opening balance, write-off, correction",
+        "items": {
+          "type": "object",
+          "properties": {
+            "date": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "description": "opening_balance | write_off | correction"
+            },
+            "amount": {
+              "type": "object",
+              "description": "Money: {value, currency} plus optional direction/role/counts and a conversion block",
+              "properties": {
+                "value": {
+                  "type": "number"
+                },
+                "currency": {
+                  "type": "string",
+                  "description": "ISO code of the original amount"
+                },
+                "direction": {
+                  "type": "string",
+                  "description": "paid | received"
+                },
+                "role": {
+                  "type": "string",
+                  "description": "claim (billed) | settlement (paid)"
+                },
+                "counts": {
+                  "type": "boolean",
+                  "description": "False marks a duplicate of an already-counted payment"
+                },
+                "conversion": {
+                  "type": "object",
+                  "description": "Present only when currency != book currency; rate locked at the transaction date",
+                  "properties": {
+                    "book_currency": {
+                      "type": "string"
+                    },
+                    "rate": {
+                      "type": "number"
+                    },
+                    "rate_as_of": {
+                      "type": "string"
+                    },
+                    "rate_source": {
+                      "type": "string",
+                      "description": "Evidence of where the rate came from"
+                    },
+                    "book_value": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "value",
+                "currency"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "date",
+            "kind",
+            "amount"
+          ]
+        }
+      }
+    },
+    "required": [
+      "currency"
+    ]
+  }
+}

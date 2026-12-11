@@ -1,0 +1,71 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "3.0.0",
+  "$role": "type-definition",
+  "name": "entity",
+  "label": "Entity",
+  "description": "Abstract party node: a who the book's documents relate to",
+  "kind": "abstract",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the object (used in path)"
+      },
+      "label": {
+        "type": "string",
+        "description": "Human-readable label"
+      },
+      "description": {
+        "type": "string",
+        "description": "Description of the object"
+      },
+      "uuid": {
+        "type": "string",
+        "description": "Unique identifier for the object"
+      },
+      "display_name": {
+        "type": "string",
+        "description": "Preferred display form of the entity's name"
+      },
+      "canonical_key": {
+        "type": "string",
+        "description": "Stable identity key when one exists (catalog slug, registry id, normalized legal name); absent for mint-once individuals"
+      },
+      "aliases": {
+        "type": "array",
+        "description": "Observed name variants that resolve to this entity",
+        "items": {
+          "type": "string"
+        }
+      },
+      "roles": {
+        "type": "array",
+        "description": "Roles relative to the property (tenant, landlord, agent, contractor, insurer, utility, government, bank, ...)",
+        "items": {
+          "type": "string"
+        }
+      },
+      "first_evidence_path": {
+        "type": "string",
+        "description": "Lookup path of the document this entity was first identified in"
+      },
+      "absorbed_by": {
+        "type": "string",
+        "description": "Entity uuid this one was merged into (dedupe is a flag + pointer, never a deletion)"
+      }
+    },
+    "required": [
+      "display_name"
+    ]
+  }
+}

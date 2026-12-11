@@ -1,0 +1,22 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "document",
+  "label": "Document",
+  "description": "Type for text based content",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/media/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  }
+}

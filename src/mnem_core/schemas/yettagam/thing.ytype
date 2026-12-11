@@ -1,0 +1,55 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "thing",
+  "label": "Thing",
+  "description": "A physical object records refer to: a boat, an artwork, a vehicle, a trophy. Where it is kept is an edge (spatial:within a location); a photo that shows it points at it with rel:depicts. Not a device or a storage vessel (those are infrastructure with their own types).",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "place": [
+        "spatial:within"
+      ],
+      "composition": [
+        "part:isPartOf",
+        "part:hasPart"
+      ],
+      "identity": [
+        "owl:sameAs",
+        "skos:exactMatch",
+        "skos:closeMatch"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "canonical_key": {
+        "type": "string",
+        "description": "Stable key used to find this record again before minting a new one (the name, normalised)"
+      },
+      "aliases": {
+        "type": "array",
+        "description": "Other names this record is known by; matched with canonical_key before minting",
+        "items": {
+          "type": "string"
+        }
+      },
+      "first_evidence_path": {
+        "type": "string",
+        "description": "Lookup path of the record this one was first identified in, or a metarium:// URI when that record is in another book"
+      },
+      "absorbed_by": {
+        "type": "string",
+        "description": "uuid of the record this one was merged into (a duplicate is retired with a pointer, never deleted)"
+      }
+    },
+    "required": []
+  }
+}

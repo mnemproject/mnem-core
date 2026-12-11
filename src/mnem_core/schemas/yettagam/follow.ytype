@@ -1,0 +1,59 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "follow",
+  "label": "Follow",
+  "description": "An audience FOLLOW edge \u2014 deposited by a follower into the creator's book through the generic ingress, so the relationship settles creator-side (naming \u00a73: discovery belongs to the venue, the relationship belongs to the creator). Cross-archive: the follower is one archive/principal, the record lands in another's book, so the shape must be shared. Keyed on the depositor \u2014 a re-follow supersedes in place, an unfollow flips `status`. `followed` is optional (implied by the book the edge lands in); `via` is the venue the follow came through.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "audience": [
+        "rel:addressedTo",
+        "rel:party"
+      ],
+      "venue": [
+        "rel:linksTo"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "follower": {
+        "type": "string",
+        "description": "The ss58/principal that follows \u2014 the edge's author (the depositor)."
+      },
+      "followed": {
+        "type": "string",
+        "description": "The creator followed. Optional \u2014 implied by the book the edge is deposited into; may also be a rel:addressedTo edge."
+      },
+      "via": {
+        "type": "string",
+        "description": "The venue the follow came through (a /ytypes/venue/ id/anchor) \u2014 how they found the creator; may also be a rel:linksTo edge."
+      },
+      "status": {
+        "type": "string",
+        "description": "Whether the follow is live. A re-deposit supersedes; an unfollow flips this to unfollowed (the edge is kept, not deleted \u2014 the history stays).",
+        "x:enum": [
+          "active",
+          "unfollowed"
+        ]
+      },
+      "created_at": {
+        "type": "string",
+        "description": "ISO-8601 time the edge was authored/updated."
+      }
+    },
+    "required": [
+      "follower",
+      "status",
+      "created_at"
+    ]
+  }
+}

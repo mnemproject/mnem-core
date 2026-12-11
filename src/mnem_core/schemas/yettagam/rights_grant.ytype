@@ -1,0 +1,103 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "rights_grant",
+  "label": "Rights Grant",
+  "description": "A rights document: grantee's permitted uses of content under a license",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the object (used in path)"
+      },
+      "label": {
+        "type": "string",
+        "description": "Human-readable label"
+      },
+      "description": {
+        "type": "string",
+        "description": "Description of the object"
+      },
+      "uuid": {
+        "type": "string",
+        "description": "Unique identifier for the object"
+      },
+      "content_scope": {
+        "type": "string",
+        "description": "Lookup path (exact) or folder prefix this grant covers"
+      },
+      "license_path": {
+        "type": "string",
+        "description": "Lookup path of the license yObj in /licenses"
+      },
+      "license_blake3": {
+        "type": "string",
+        "description": "blake3 binding to the exact license text"
+      },
+      "grantor": {
+        "type": "string",
+        "description": "Who grants (owner/photographer/platform/self)"
+      },
+      "grantee": {
+        "type": "string",
+        "description": "Who receives the rights (user identity)"
+      },
+      "permitted_uses": {
+        "type": "array",
+        "description": "Controlled vocabulary: view store llm-context derive share publish redistribute commercial-use",
+        "items": {
+          "type": "string"
+        }
+      },
+      "obligations": {
+        "type": "array",
+        "description": "Conditions this grant carries (NOT gated uses): attribution, share-alike. Surfaced to constrain the outbound license an author may offer.",
+        "items": {
+          "type": "string"
+        }
+      },
+      "granted_at": {
+        "type": "string",
+        "description": "ISO 8601"
+      },
+      "expires_at": {
+        "type": "string",
+        "description": "ISO 8601; absent = perpetual"
+      },
+      "evidence_path": {
+        "type": "string",
+        "description": "Lookup path of supporting evidence (contract, receipt)"
+      },
+      "asserted_by": {
+        "type": "string",
+        "description": "Identity for self-asserted grants"
+      },
+      "wallet_signature": {
+        "type": "string",
+        "description": "Optional wallet signature anchoring the assertion"
+      },
+      "classification_ceiling": {
+        "type": "string",
+        "description": "Optional maximum classification level a grantee may access within the scope, using the site's own classification scheme; items above it are excluded"
+      }
+    },
+    "required": [
+      "content_scope",
+      "license_path",
+      "grantor",
+      "grantee",
+      "permitted_uses"
+    ]
+  }
+}

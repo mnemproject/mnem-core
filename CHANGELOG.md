@@ -1,0 +1,48 @@
+# Changelog
+
+mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a contract; the contract's
+`$version` and its golden vector change with it (CONTRIBUTING.md).
+
+Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
+below 0.17.0 is a step of that move rather than a separate feature release.
+
+## 0.17.0 — 2026-12-11
+
+- Actants PR C: requests (the request record and its kinds for actants).
+- First public release preparation: README, SECURITY.md, this changelog, a test-only CI workflow
+  (suite on Python 3.11 and 3.13, plus a reproducible-wheel check), and a test that refuses personal
+  and tenant names in the tracked tree.
+
+## 0.16.0 — 2026-12-10
+
+- Actants PR B, on top of 0.15.0.
+
+## 0.15.0 — 2026-12-10
+
+- B11 wave d: the six operator flows (`mnem_core.ops`) import core; kilai's edges to code that stays in
+  the products are injected.
+
+## 0.13.0 — 2026-12-10
+
+- B11 wave c: `bootstrap_plan`, `kilai_window` and `kilai_stacks` moved in; the Stack surface is injected.
+
+## 0.12.0 — 2026-12-09
+
+- Re-versioned after parallel landings (0.9.0, 0.11.0).
+
+## 0.11.0 — 2026-12-10
+
+- B11 wave b: `domain_vocab` and `request_record`, cut down to the half both products share.
+
+## 0.9.0 — 2026-12-09
+
+- Layer 9 (B11 wave a): `acting`, `permalink`, `seed_words`, `serving`, `treebook`.
+
+## 0.2.0 – 0.8.0 — 2026-12-08 to 2026-12-09
+
+- Layers 2–8 moved in with their tests: keyring and key wrapping, the book tree and cascade, kilai,
+  the mnembook client and transport, schemas and record vocabulary.
+
+## 0.1.0 — 2026-12-08
+
+- Wave 1 modules. First wheel, built reproducibly (`scripts/build_wheel.sh`).

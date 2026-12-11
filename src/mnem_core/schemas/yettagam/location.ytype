@@ -1,0 +1,85 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.1.0",
+  "$role": "type-definition",
+  "name": "location",
+  "label": "Location",
+  "description": "A physical or logical PLACE: a real-world place records refer to (a city, a building, a park, a venue) or a place that holds things (a site, a room, a safe, a cloud region or zone). Distinct from storage (which holds content bytes): a location holds objects and people. Nestable via spatial:within (a room within a building within a city; a safe within a room within a site; a zone within a region). Where a device or storage vessel physically sits, where an event took place, where a thing is kept.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "place_kind": {
+        "type": "string",
+        "description": "The kind of place (physical or a cloud/logical locale). The listed values are a hint, not a closed set: a real-world place may use any kind (city, building, park, venue, ...).",
+        "x:enum": [
+          "rack",
+          "room",
+          "site",
+          "datacenter",
+          "safe",
+          "region",
+          "zone",
+          "other"
+        ]
+      },
+      "postal_address": {
+        "type": "string",
+        "description": "Optional human address of a physical place. Sensitive when the place is private (a home, an inventory site): keep it in an operator-private tier there."
+      },
+      "coordinates": {
+        "type": "object",
+        "description": "Optional geographic point",
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          }
+        }
+      },
+      "provider": {
+        "type": "string",
+        "description": "For a logical (cloud) locale \u2014 the provider whose region/zone this is",
+        "x:enum": [
+          "gcp",
+          "aws",
+          "azure",
+          "on-prem",
+          "other"
+        ]
+      },
+      "canonical_key": {
+        "type": "string",
+        "description": "Stable key used to find this record again before minting a new one (the name, normalised)"
+      },
+      "aliases": {
+        "type": "array",
+        "description": "Other names this record is known by; matched with canonical_key before minting",
+        "items": {
+          "type": "string"
+        }
+      },
+      "first_evidence_path": {
+        "type": "string",
+        "description": "Lookup path of the record this one was first identified in, or a metarium:// URI when that record is in another book"
+      },
+      "absorbed_by": {
+        "type": "string",
+        "description": "uuid of the record this one was merged into (a duplicate is retired with a pointer, never deleted)"
+      }
+    },
+    "required": [
+      "place_kind"
+    ]
+  }
+}

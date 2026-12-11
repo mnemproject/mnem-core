@@ -1,0 +1,270 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.1.0",
+  "$role": "type-definition",
+  "name": "youtube_video",
+  "label": "YouTube Video",
+  "description": "YouTube video archive with platform-specific metadata and downloaded media",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/platform_specific/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "post_processing_required": {
+        "type": "boolean",
+        "description": "Whether this yobj requires post-processing",
+        "default": true,
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "checkbox",
+          "order": 1,
+          "readOnly": true,
+          "help": "Indicates if this YouTube video requires post-processing (downloading videos)"
+        }
+      },
+      "post_processing_type": {
+        "type": "string",
+        "description": "Type of post-processing required",
+        "default": "download_youtube_video",
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "text",
+          "order": 2,
+          "readOnly": true,
+          "help": "Type of post-processing: download_youtube_video"
+        }
+      },
+      "post_processing_results": {
+        "type": "object",
+        "description": "Results and artifacts from post-processing",
+        "additionalProperties": true,
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "json-editor",
+          "order": 5,
+          "readOnly": true,
+          "help": "Post-processing results (downloaded video paths, metadata, etc.)"
+        },
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Error message if post-processing failed"
+          },
+          "processed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when post-processing completed"
+          }
+        }
+      },
+      "youtube_channel_id": {
+        "type": "string",
+        "description": "YouTube channel ID",
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "UC...",
+          "help": "YouTube channel ID"
+        }
+      },
+      "youtube_channel_name": {
+        "type": "string",
+        "description": "YouTube channel name",
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "Channel Name",
+          "help": "Name of the YouTube channel"
+        }
+      },
+      "youtube_video_title": {
+        "type": "string",
+        "description": "Video title",
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "text",
+          "order": 3,
+          "placeholder": "Video Title",
+          "help": "Title of the YouTube video"
+        }
+      },
+      "youtube_description": {
+        "type": "string",
+        "description": "Video description",
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "textarea",
+          "order": 4,
+          "rows": 5,
+          "placeholder": "Video description...",
+          "help": "Full description of the video"
+        }
+      },
+      "youtube_duration": {
+        "type": "integer",
+        "description": "Video duration in seconds",
+        "minimum": 0,
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "number",
+          "order": 5,
+          "placeholder": "0",
+          "help": "Duration in seconds"
+        }
+      },
+      "youtube_view_count": {
+        "type": "integer",
+        "description": "View count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "YouTube Statistics",
+          "widget": "number",
+          "order": 1,
+          "placeholder": "0",
+          "help": "Number of views when archived"
+        }
+      },
+      "youtube_like_count": {
+        "type": "integer",
+        "description": "Like count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "YouTube Statistics",
+          "widget": "number",
+          "order": 2,
+          "placeholder": "0",
+          "help": "Number of likes when archived"
+        }
+      },
+      "youtube_comment_count": {
+        "type": "integer",
+        "description": "Comment count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "YouTube Statistics",
+          "widget": "number",
+          "order": 3,
+          "placeholder": "0",
+          "help": "Number of comments when archived"
+        }
+      },
+      "youtube_upload_date": {
+        "type": "string",
+        "format": "date-time",
+        "description": "Original upload date",
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "datetime",
+          "order": 6,
+          "help": "When the video was originally uploaded"
+        }
+      },
+      "youtube_category": {
+        "type": "string",
+        "description": "YouTube category",
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "text",
+          "order": 7,
+          "placeholder": "Entertainment",
+          "help": "YouTube category"
+        }
+      },
+      "youtube_tags": {
+        "type": "array",
+        "description": "YouTube tags",
+        "items": {
+          "type": "string"
+        },
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "array",
+          "order": 8,
+          "help": "Tags associated with the video"
+        }
+      },
+      "youtube_thumbnail_urls": {
+        "type": "object",
+        "description": "YouTube thumbnail URLs (different sizes)",
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "object",
+          "order": 9,
+          "help": "Thumbnail URLs in various resolutions"
+        },
+        "properties": {
+          "default": {
+            "type": "string",
+            "format": "uri",
+            "description": "Default thumbnail URL"
+          },
+          "medium": {
+            "type": "string",
+            "format": "uri",
+            "description": "Medium quality thumbnail URL"
+          },
+          "high": {
+            "type": "string",
+            "format": "uri",
+            "description": "High quality thumbnail URL"
+          },
+          "standard": {
+            "type": "string",
+            "format": "uri",
+            "description": "Standard quality thumbnail URL"
+          },
+          "maxres": {
+            "type": "string",
+            "format": "uri",
+            "description": "Maximum resolution thumbnail URL"
+          }
+        }
+      },
+      "youtube_subtitles_available": {
+        "type": "boolean",
+        "description": "Whether subtitles/captions are available",
+        "default": false,
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "checkbox",
+          "order": 10,
+          "help": "Whether subtitles are available"
+        }
+      },
+      "youtube_subtitle_languages": {
+        "type": "array",
+        "description": "Available subtitle languages",
+        "items": {
+          "type": "string"
+        },
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "array",
+          "order": 11,
+          "help": "Languages for which subtitles are available"
+        }
+      },
+      "youtube_age_restricted": {
+        "type": "boolean",
+        "description": "Whether the video is age-restricted",
+        "default": false,
+        "x:ui": {
+          "group": "YouTube Information",
+          "widget": "checkbox",
+          "order": 12,
+          "help": "Whether the video requires age verification"
+        }
+      }
+    },
+    "required": []
+  }
+}

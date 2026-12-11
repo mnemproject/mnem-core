@@ -1,0 +1,72 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "imedia",
+  "label": "iMedia",
+  "description": "Abstract media type points to a single source path add imports from ibase",
+  "kind": "abstract",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/ibase/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": "object",
+        "description": "Source file information",
+        "properties": {
+          "ypath": {
+            "type": "string",
+            "description": "Path to the media file within the channel"
+          },
+          "mime_type": {
+            "type": "string",
+            "description": "MIME type of the media file"
+          },
+          "storage": {
+            "type": "array",
+            "description": "Locations where this content's bytes are stored. Each entry references a storage-location yObj (e.g. a harddisk or cloud_object_store object) by its lookup path, plus the content's path on that location.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "location": {
+                  "type": "string",
+                  "description": "Lookup path to a storage-location yObj (e.g. /objects/.../disk-01.yobj)"
+                },
+                "location_label": {
+                  "type": "string",
+                  "description": "Human-readable label of the location (denormalized)"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "Path of this content on that location (location-relative)"
+                },
+                "verified_at": {
+                  "type": "string",
+                  "description": "ISO-8601 timestamp this copy was last verified present"
+                }
+              },
+              "required": [
+                "location",
+                "path"
+              ]
+            }
+          }
+        },
+        "required": [
+          "mime_type",
+          "ypath"
+        ]
+      }
+    },
+    "required": [
+      "source"
+    ]
+  }
+}

@@ -1,0 +1,797 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.1.0",
+  "$role": "type-definition",
+  "name": "conversation",
+  "label": "Conversation",
+  "description": "One window of a conversation between a person and an agent (or people): every message the person typed, verbatim, the responses and the actions they took, the decisions, plans and artifacts it produced, and typed graph[] edges to what it touched. Composed by the agent as the conversation happens; one record per window, chained by temporal:after. 1.1.0 adds optional measured token usage: for the window and for each exchange, by agent and model, with cost at save; and participants[].agent_kind (main | subagent).",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {},
+  "schema": {
+    "type": "object",
+    "required": [
+      "window",
+      "exchanges"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "description": "`draft` while the window is open and the record is rewritten after each exchange; `closed` once it is committed. A hint (`x:enum`), not enforced.",
+        "x:enum": [
+          "draft",
+          "closed"
+        ],
+        "x:ui": {
+          "group": "Window",
+          "widget": "select",
+          "order": 1
+        }
+      },
+      "window": {
+        "type": "object",
+        "required": [
+          "opened_at"
+        ],
+        "description": "The span of the conversation this record covers. One record is one window: the exchanges between two commits (or one sitting). The next window is a new record with a `temporal:after` edge to this one.",
+        "properties": {
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the first exchange in it began."
+          },
+          "closed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the window was closed (committed)."
+          }
+        },
+        "x:ui": {
+          "group": "Window",
+          "widget": "object",
+          "order": 2
+        }
+      },
+      "participants": {
+        "type": "array",
+        "description": "Who took part. A person by name (and chain address when known), an agent by product and model. Each subagent that worked in the window may be listed as its own agent participant.",
+        "items": {
+          "type": "object",
+          "required": [
+            "role",
+            "name"
+          ],
+          "properties": {
+            "role": {
+              "type": "string",
+              "x:enum": [
+                "person",
+                "agent"
+              ],
+              "description": "`person` or `agent`. A hint (`x:enum`), not enforced."
+            },
+            "name": {
+              "type": "string",
+              "description": "How they are named in this record."
+            },
+            "address": {
+              "type": "string",
+              "description": "Optional ss58 chain address."
+            },
+            "product": {
+              "type": "string",
+              "description": "For an agent: the product (e.g. an IDE agent)."
+            },
+            "model": {
+              "type": "string",
+              "description": "For an agent: the model id it ran on."
+            },
+            "agent_kind": {
+              "type": "string",
+              "x:enum": [
+                "main",
+                "subagent"
+              ],
+              "description": "For an agent: `main` for the agent the person talks to, `subagent` for one it delegated to. A hint (`x:enum`), not enforced."
+            }
+          }
+        },
+        "x:ui": {
+          "group": "Participants",
+          "widget": "array",
+          "order": 3
+        }
+      },
+      "environment": {
+        "type": "object",
+        "description": "Where the conversation ran. All keys optional; record what is true and known.",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "The application the work ran in."
+          },
+          "app_url": {
+            "type": "string",
+            "description": "Its address when local (e.g. a localhost port)."
+          },
+          "deployment": {
+            "type": "string",
+            "description": "The archive deployment's name."
+          },
+          "genesis": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "description": "The chain's genesis hash."
+          },
+          "identity": {
+            "type": "string",
+            "description": "The identity the work was done as."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The agent session's own id."
+          },
+          "repo": {
+            "type": "string",
+            "description": "The code repository the session worked in."
+          },
+          "branch": {
+            "type": "string",
+            "description": "The branch checked out."
+          }
+        },
+        "x:ui": {
+          "group": "Environment",
+          "widget": "object",
+          "order": 4
+        }
+      },
+      "exchanges": {
+        "type": "array",
+        "minItems": 1,
+        "description": "Each exchange in order: the person's message VERBATIM and the agent's response, with the actions the response took. Facts the response turned on (request ids, commit kuris, refusals quoted word for word) go in `actions[].outcome`.",
+        "items": {
+          "type": "object",
+          "required": [
+            "n",
+            "at",
+            "person"
+          ],
+          "properties": {
+            "n": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "1-based position in this window."
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When the person's message was sent."
+            },
+            "person": {
+              "type": "object",
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "description": "Exactly as typed. Never paraphrased."
+                },
+                "by": {
+                  "type": "string",
+                  "description": "`participants[].name`, when there are several."
+                }
+              }
+            },
+            "agent": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "description": "The response as given to the person."
+                },
+                "by": {
+                  "type": "string",
+                  "description": "`participants[].name`, when there are several."
+                },
+                "actions": {
+                  "type": "array",
+                  "description": "What the response did, in order.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "x:enum": [
+                          "read",
+                          "edit",
+                          "command",
+                          "stage",
+                          "push",
+                          "request",
+                          "pr",
+                          "artifact",
+                          "message",
+                          "decision",
+                          "other"
+                        ],
+                        "description": "A hint (`x:enum`), not enforced."
+                      },
+                      "target": {
+                        "type": "string",
+                        "description": "What it acted on: a `metarium://` URI, a lookup path, a file path or an https URL."
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "description": "What happened, with ids and quoted refusals."
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "usage": {
+              "type": "object",
+              "description": "Tokens spent between this exchange's `at` and the next one's (or the window's close).",
+              "properties": {
+                "totals": {
+                  "type": "object",
+                  "description": "Sums over every row of `by`.",
+                  "properties": {
+                    "input": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Input tokens not read from or written to a prompt cache."
+                    },
+                    "cache_write": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Input tokens written to a prompt cache."
+                    },
+                    "cache_read": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Input tokens read from a prompt cache."
+                    },
+                    "output": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Output tokens, thinking included."
+                    },
+                    "thinking": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "The part of `output` spent thinking. Already inside `output`; never add it again."
+                    },
+                    "web_searches": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Server-side web searches."
+                    },
+                    "web_fetches": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Server-side web fetches."
+                    },
+                    "replies": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Distinct model replies counted (each reply once, however many lines a transcript writes it as)."
+                    },
+                    "cost_usd_micros": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "What the tokens cost at the prices named in the window's `usage.prices`, in millionths of a US dollar, worked out when the record was saved. Absent when the model is not priced."
+                    }
+                  }
+                },
+                "by": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "agent",
+                      "model"
+                    ],
+                    "properties": {
+                      "agent": {
+                        "type": "string",
+                        "description": "Which agent spent it: `main` for the agent the person talks to, else the subagent's kind or name (as in `participants[].name`)."
+                      },
+                      "model": {
+                        "type": "string",
+                        "description": "The model id the replies ran on."
+                      },
+                      "input": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Input tokens not read from or written to a prompt cache."
+                      },
+                      "cache_write": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Input tokens written to a prompt cache."
+                      },
+                      "cache_read": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Input tokens read from a prompt cache."
+                      },
+                      "output": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Output tokens, thinking included."
+                      },
+                      "thinking": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The part of `output` spent thinking. Already inside `output`; never add it again."
+                      },
+                      "web_searches": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Server-side web searches."
+                      },
+                      "web_fetches": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Server-side web fetches."
+                      },
+                      "replies": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Distinct model replies counted (each reply once, however many lines a transcript writes it as)."
+                      },
+                      "cost_usd_micros": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "What the tokens cost at the prices named in the window's `usage.prices`, in millionths of a US dollar, worked out when the record was saved. Absent when the model is not priced."
+                      }
+                    }
+                  },
+                  "description": "One row per (agent, model)."
+                },
+                "shared": {
+                  "type": "boolean",
+                  "description": "True when this exchange also appears, with its full usage, in another record (a conversation split by chain where one exchange named both). A reader adding records together counts a shared exchange once."
+                }
+              }
+            }
+          }
+        },
+        "x:ui": {
+          "group": "Exchanges",
+          "widget": "array",
+          "order": 5
+        }
+      },
+      "decisions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Short id, unique within this record (e.g. `d1`, `p2`)."
+            },
+            "text": {
+              "type": "string",
+              "description": "The component in a sentence or two, in the words it was settled in."
+            },
+            "exchange": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The `exchanges[].n` it came from."
+            },
+            "status": {
+              "type": "string",
+              "x:enum": [
+                "proposed",
+                "agreed",
+                "done",
+                "dropped",
+                "open",
+                "superseded"
+              ],
+              "description": "Where it stands. A hint (`x:enum`), not enforced."
+            },
+            "target": {
+              "type": "string",
+              "description": "What it points at, when it points at something: a `metarium://` URI, a lookup path in this book, or an https URL (a PR, a page)."
+            }
+          }
+        },
+        "description": "Decisions reached in this window.",
+        "x:ui": {
+          "group": "Components",
+          "widget": "array",
+          "order": 6
+        }
+      },
+      "plans": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Short id, unique within this record (e.g. `d1`, `p2`)."
+            },
+            "text": {
+              "type": "string",
+              "description": "The component in a sentence or two, in the words it was settled in."
+            },
+            "exchange": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The `exchanges[].n` it came from."
+            },
+            "status": {
+              "type": "string",
+              "x:enum": [
+                "proposed",
+                "agreed",
+                "done",
+                "dropped",
+                "open",
+                "superseded"
+              ],
+              "description": "Where it stands. A hint (`x:enum`), not enforced."
+            },
+            "target": {
+              "type": "string",
+              "description": "What it points at, when it points at something: a `metarium://` URI, a lookup path in this book, or an https URL (a PR, a page)."
+            }
+          }
+        },
+        "description": "Plans made or changed.",
+        "x:ui": {
+          "group": "Components",
+          "widget": "array",
+          "order": 7
+        }
+      },
+      "artifacts": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Short id, unique within this record (e.g. `d1`, `p2`)."
+            },
+            "text": {
+              "type": "string",
+              "description": "The component in a sentence or two, in the words it was settled in."
+            },
+            "exchange": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The `exchanges[].n` it came from."
+            },
+            "status": {
+              "type": "string",
+              "x:enum": [
+                "proposed",
+                "agreed",
+                "done",
+                "dropped",
+                "open",
+                "superseded"
+              ],
+              "description": "Where it stands. A hint (`x:enum`), not enforced."
+            },
+            "target": {
+              "type": "string",
+              "description": "What it points at, when it points at something: a `metarium://` URI, a lookup path in this book, or an https URL (a PR, a page)."
+            }
+          }
+        },
+        "description": "Things made: files, pull requests, pages, records.",
+        "x:ui": {
+          "group": "Components",
+          "widget": "array",
+          "order": 8
+        }
+      },
+      "questions_open": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Short id, unique within this record (e.g. `d1`, `p2`)."
+            },
+            "text": {
+              "type": "string",
+              "description": "The component in a sentence or two, in the words it was settled in."
+            },
+            "exchange": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The `exchanges[].n` it came from."
+            },
+            "status": {
+              "type": "string",
+              "x:enum": [
+                "proposed",
+                "agreed",
+                "done",
+                "dropped",
+                "open",
+                "superseded"
+              ],
+              "description": "Where it stands. A hint (`x:enum`), not enforced."
+            },
+            "target": {
+              "type": "string",
+              "description": "What it points at, when it points at something: a `metarium://` URI, a lookup path in this book, or an https URL (a PR, a page)."
+            }
+          }
+        },
+        "description": "Questions asked and not yet answered when the window closed.",
+        "x:ui": {
+          "group": "Components",
+          "widget": "array",
+          "order": 9
+        }
+      },
+      "follow_ups": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Short id, unique within this record (e.g. `d1`, `p2`)."
+            },
+            "text": {
+              "type": "string",
+              "description": "The component in a sentence or two, in the words it was settled in."
+            },
+            "exchange": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The `exchanges[].n` it came from."
+            },
+            "status": {
+              "type": "string",
+              "x:enum": [
+                "proposed",
+                "agreed",
+                "done",
+                "dropped",
+                "open",
+                "superseded"
+              ],
+              "description": "Where it stands. A hint (`x:enum`), not enforced."
+            },
+            "target": {
+              "type": "string",
+              "description": "What it points at, when it points at something: a `metarium://` URI, a lookup path in this book, or an https URL (a PR, a page)."
+            }
+          }
+        },
+        "description": "Work named for later.",
+        "x:ui": {
+          "group": "Components",
+          "widget": "array",
+          "order": 10
+        }
+      },
+      "files_touched": {
+        "type": "array",
+        "description": "Files the agent changed or read, by repository and path.",
+        "items": {
+          "type": "object",
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "repo": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string",
+              "x:enum": [
+                "added",
+                "modified",
+                "deleted",
+                "read"
+              ],
+              "description": "A hint (`x:enum`), not enforced."
+            }
+          }
+        },
+        "x:ui": {
+          "group": "Files",
+          "widget": "array",
+          "order": 11
+        }
+      },
+      "usage": {
+        "type": "object",
+        "description": "Tokens the window used, MEASURED from the agent's own records (never estimated from text length). `totals` is the sum of the exchanges' `usage.totals`; `by` is split by agent and model. When a conversation is split into several records (one per chain), each record's window usage is recomputed from its own exchanges, never copied from the whole conversation.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "How the numbers were measured, e.g. `claude-code-transcript`. `unavailable` when they could not be measured: then the record carries no numbers. A hint (`x:enum`), not enforced.",
+            "x:enum": [
+              "claude-code-transcript",
+              "unavailable"
+            ]
+          },
+          "measured_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the numbers were measured."
+          },
+          "prices": {
+            "type": "string",
+            "description": "The price table `cost_usd_micros` was worked out from (its name and date). Costs are fixed at save; a later reader reprices from tokens if it wants."
+          },
+          "unpriced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Models the price table did not price; their rows carry tokens but no cost."
+          },
+          "totals": {
+            "type": "object",
+            "description": "Sums over every row of `by`.",
+            "properties": {
+              "input": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Input tokens not read from or written to a prompt cache."
+              },
+              "cache_write": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Input tokens written to a prompt cache."
+              },
+              "cache_read": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Input tokens read from a prompt cache."
+              },
+              "output": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Output tokens, thinking included."
+              },
+              "thinking": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The part of `output` spent thinking. Already inside `output`; never add it again."
+              },
+              "web_searches": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Server-side web searches."
+              },
+              "web_fetches": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Server-side web fetches."
+              },
+              "replies": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Distinct model replies counted (each reply once, however many lines a transcript writes it as)."
+              },
+              "cost_usd_micros": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "What the tokens cost at the prices named in the window's `usage.prices`, in millionths of a US dollar, worked out when the record was saved. Absent when the model is not priced."
+              }
+            }
+          },
+          "by": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "agent",
+                "model"
+              ],
+              "properties": {
+                "agent": {
+                  "type": "string",
+                  "description": "Which agent spent it: `main` for the agent the person talks to, else the subagent's kind or name (as in `participants[].name`)."
+                },
+                "model": {
+                  "type": "string",
+                  "description": "The model id the replies ran on."
+                },
+                "input": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Input tokens not read from or written to a prompt cache."
+                },
+                "cache_write": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Input tokens written to a prompt cache."
+                },
+                "cache_read": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Input tokens read from a prompt cache."
+                },
+                "output": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Output tokens, thinking included."
+                },
+                "thinking": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The part of `output` spent thinking. Already inside `output`; never add it again."
+                },
+                "web_searches": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Server-side web searches."
+                },
+                "web_fetches": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Server-side web fetches."
+                },
+                "replies": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Distinct model replies counted (each reply once, however many lines a transcript writes it as)."
+                },
+                "cost_usd_micros": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "What the tokens cost at the prices named in the window's `usage.prices`, in millionths of a US dollar, worked out when the record was saved. Absent when the model is not priced."
+                }
+              }
+            },
+            "description": "One row per (agent, model)."
+          }
+        },
+        "x:ui": {
+          "group": "Usage",
+          "widget": "object",
+          "order": 12
+        }
+      }
+    }
+  }
+}

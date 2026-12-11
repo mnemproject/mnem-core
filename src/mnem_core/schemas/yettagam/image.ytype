@@ -1,0 +1,48 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "image",
+  "label": "Image",
+  "description": "Type for image content",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/imedia/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "dimensions": {
+        "type": "object",
+        "description": "Image dimensions",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "description": "Width in pixels"
+          },
+          "height": {
+            "type": "integer",
+            "description": "Height in pixels"
+          }
+        },
+        "required": [
+          "height",
+          "width"
+        ]
+      },
+      "extracted_metadata": {
+        "type": "object",
+        "description": "Extracted metadata from image file (EXIF, GPS, etc.)",
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "dimensions"
+    ]
+  }
+}

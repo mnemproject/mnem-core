@@ -1,0 +1,8 @@
+mnem-core
+Copyright 2026 Portkey Technologies Pte Ltd
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Code moved into this repository from mnem-archivist keeps its git history; it was
+written by the same authors and is released here under Apache-2.0 (decision of
+2026-12-08, docs/repo-boundaries-plan.md section 6, item 2 in mnem-archivist).

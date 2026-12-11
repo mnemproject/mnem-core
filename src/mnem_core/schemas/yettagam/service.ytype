@@ -1,0 +1,90 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.1.0",
+  "$role": "type-definition",
+  "name": "service",
+  "label": "Service",
+  "description": "A running software component \u2014 the services/ inventory folder, and the sole authoritative home of node-role identity. runs_on a device (custody:runsOn), signs_with an address (identity:signsWith). The channels it serves are on-chain (read live) and recorded as channel ids in serves_channels. A chain-node service also declares its chain_lifecycle (always_on | dynamic) and the operator controls it exposes.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "service_kind": {
+        "type": "string",
+        "description": "What the service does (covers the prior machine.roles vocabulary)",
+        "x:enum": [
+          "validator",
+          "light",
+          "bootnode",
+          "archive",
+          "rpc",
+          "gateway",
+          "coordinator",
+          "index",
+          "media",
+          "intelligence",
+          "backup",
+          "build",
+          "worker",
+          "storage",
+          "other"
+        ]
+      },
+      "peer_id": {
+        "type": "string",
+        "description": "libp2p peer id, for services that have a network identity (e.g. a validator/bootnode)"
+      },
+      "endpoint": {
+        "type": "string",
+        "description": "Reachable surface, e.g. host:port or a URL (loopback/perimeter unless deliberately public)"
+      },
+      "status": {
+        "type": "string",
+        "description": "Operational status",
+        "x:enum": [
+          "active",
+          "inactive",
+          "degraded"
+        ]
+      },
+      "serves_channels": {
+        "type": "array",
+        "description": "On-chain channel ids this service serves (the chain is the source of truth; this is operator-local wiring)",
+        "items": {
+          "type": "integer"
+        }
+      },
+      "chain_lifecycle": {
+        "type": "string",
+        "description": "For a chain-node service (validator/archive/rpc/bootnode/light): whether the node runs continuously (always_on \u2014 shared / multi-validator) or pauses when idle (dynamic \u2014 an independent single-node tenant, stopped/restarted by the janitor). Omitted for non-node services.",
+        "x:enum": [
+          "always_on",
+          "dynamic"
+        ]
+      },
+      "controls": {
+        "type": "array",
+        "description": "Operator lifecycle controls this service exposes to a console \u2014 e.g. pause/resume the process, toggle the node's chain participation. A UI-hint vocabulary (x:enum), not enforced; a site may surface its own control names.",
+        "items": {
+          "type": "string",
+          "x:enum": [
+            "pause",
+            "resume",
+            "chain_toggle"
+          ]
+        }
+      }
+    },
+    "required": [
+      "service_kind"
+    ]
+  }
+}

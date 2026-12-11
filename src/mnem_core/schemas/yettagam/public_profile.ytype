@@ -1,0 +1,74 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "public_profile",
+  "label": "Public profile",
+  "description": "The public face of a subject that holds an identity — what anyone may see. Separate from `principal` (which is the cryptographic identity) and from `whoami` (which is operational), because the three answer different questions and are disclosed to different audiences: a deployment can publish this one openly while keeping the other two where they belong. The subject is named by a `graph` edge, never by a field, following the reference-by-edge shape YIP-0013 established for `principal`.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": ["/ytypes/base/"],
+  "definition": {},
+  "schema": {
+    "type": "object",
+    "properties": {
+      "display_name": {
+        "type": "string",
+        "description": "The name this subject presents publicly. `display_name` rather than a person's name because a principal may be an organization, a service or an autonomous agent — `principal.principal_kind` already keeps that room open.",
+        "x:ui": {"group": "Identity", "widget": "text", "order": 1}
+      },
+      "headline": {
+        "type": "string",
+        "description": "One line: what this subject is or does.",
+        "x:ui": {"group": "Identity", "widget": "text", "order": 2}
+      },
+      "statement": {
+        "type": "string",
+        "description": "A longer self-description, in prose. The subject's own words about itself.",
+        "x:ui": {"group": "Identity", "widget": "textarea", "rows": 6, "order": 3}
+      },
+      "photo": {
+        "type": "string",
+        "description": "Lookup path to an `/ytypes/image/` yObj — NOT a URL and not bytes. The image yObj carries `dimensions` and `thumbnail` and points at the stored bytes through its own `source`, so a reader resolves profile -> image -> source and every hop stays a logical path. This is the standard media chain; a profile that embedded a URL would put a storage location inside a yObj, which the format does not do.",
+        "x:ui": {"group": "Identity", "widget": "media", "order": 4}
+      },
+      "focus": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Areas of work, practice or interest. Free strings on purpose — every site has its own vocabulary and an enforced list here would make one site's terms invalid elsewhere.",
+        "x:ui": {"group": "Work", "widget": "tags", "order": 5}
+      },
+      "works": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Lookup paths to work this subject wants shown publicly. Paths, not URLs, for the same reason as `photo`.",
+        "x:ui": {"group": "Work", "widget": "list", "order": 6}
+      },
+      "links": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": {"type": "string", "description": "What this link is"},
+            "href": {"type": "string", "description": "A public web address the subject publishes about itself"}
+          },
+          "required": ["href"]
+        },
+        "description": "Public web addresses the subject chooses to publish — a homepage, a profile elsewhere. These are CONTENT the subject is claiming, not storage locations for this archive's bytes, which is why they are permitted here while `photo` and `works` must stay lookup paths.",
+        "x:ui": {"group": "Elsewhere", "widget": "list", "order": 7}
+      },
+      "location": {
+        "type": "string",
+        "description": "Where the subject is, as coarsely or precisely as it chooses to say. Free text, not a geocode: a public profile is a claim, and forcing a structured location invites more precision than a subject may want to publish.",
+        "x:ui": {"group": "Elsewhere", "widget": "text", "order": 8}
+      },
+      "pronouns": {
+        "type": "string",
+        "description": "How the subject is referred to, when it chooses to say.",
+        "x:ui": {"group": "Identity", "widget": "text", "order": 9}
+      }
+    },
+    "required": ["display_name"]
+  }
+}

@@ -1,0 +1,339 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "4.2.0",
+  "$role": "type-definition",
+  "name": "base",
+  "label": "Base",
+  "description": "Base type from which all types can inherit",
+  "kind": "abstract",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [],
+  "definition": {
+    "typeInheritanceRules": {
+      "inheritance": {
+        "allowMultipleInheritance": true,
+        "enforceCyclePrevention": true,
+        "maxInheritanceDepth": 10,
+        "requireExplicitFinal": true
+      },
+      "compatibility": {
+        "abstractTypeRules": {
+          "allowAbstractParents": true,
+          "allowConcreteParents": false,
+          "canBeInstantiated": false
+        },
+        "concreteTypeRules": {
+          "allowAbstractParents": true,
+          "allowConcreteParents": true,
+          "canBeInstantiated": true
+        },
+        "singletonTypeRules": {
+          "inheritFromSingleton": false,
+          "allowMultipleChildren": true
+        }
+      },
+      "conflictResolution": {
+        "strategy": "priority",
+        "priorityOrder": [
+          "explicit",
+          "nearest",
+          "latest"
+        ],
+        "fieldResolution": {
+          "properties": "merge",
+          "constraints": "most-restrictive",
+          "defaults": "nearest-wins"
+        },
+        "onConflict": {
+          "action": "warn",
+          "provideResolutionHints": true,
+          "logResolutionPath": true
+        }
+      },
+      "validation": {
+        "validateInheritanceChain": true,
+        "checkTypeCompatibility": true,
+        "enforceAbstractRules": true,
+        "validateFieldOverrides": true,
+        "checks": [
+          "cycle-detection",
+          "depth-limit",
+          "final-type",
+          "abstract-rules",
+          "singleton-rules"
+        ]
+      },
+      "runtime": {
+        "cacheInheritanceChains": true,
+        "revalidateOnTypeChange": true,
+        "trackInheritanceChanges": true,
+        "propagateUpdates": true
+      }
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the object (will be used in path)",
+        "x:pattern": "^[a-zA-Z0-9_-]+$",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "Enter object name",
+          "help": "Unique identifier for this object (alphanumeric, dash, underscore)"
+        }
+      },
+      "label": {
+        "type": "string",
+        "description": "Human-readable label for the object",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "Enter display name",
+          "help": "A readable name for displaying this object"
+        }
+      },
+      "description": {
+        "type": "string",
+        "description": "Description of the object",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "textarea",
+          "order": 3,
+          "rows": 3,
+          "placeholder": "Describe this object..."
+        }
+      },
+      "uuid": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Unique identifier for the object",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 4,
+          "placeholder": "Auto-generated UUID",
+          "help": "Unique identifier automatically generated for this object"
+        }
+      },
+      "graph": {
+        "type": "array",
+        "description": "Relationships to other objects as directed edges (predicate, object). The predicate is drawn from a CLOSED two-tier vocabulary: content semantics (owl/rdfs/skos/cause/intent/axiom/spatial/temporal/part/rel) and infrastructure custody/identity (custody/identity). Exactly one authoritative direction per edge; reverse edges are derived at read time and never stored. Location nesting reuses spatial:within. rel:depicts runs from an image, video or audio record to the person, thing, place or event it shows or records (\"this photo shows X\"); it is not rel:references (which cites a source), and the reverse (\"X appears in\") is a read-time query.",
+        "x:ui": {
+          "group": "Relationships",
+          "widget": "relationship-editor",
+          "order": 1,
+          "addLabel": "Add Relationship",
+          "help": "Define a relationship to another object using the closed predicate vocabulary"
+        },
+        "items": {
+          "type": "object",
+          "properties": {
+            "predicate": {
+              "type": "string",
+              "description": "The relationship type as namespace:name, drawn from the closed vocabulary.",
+              "enum": [
+                "owl:sameAs",
+                "owl:equivalentTo",
+                "owl:differentFrom",
+                "rdfs:subClassOf",
+                "rdfs:seeAlso",
+                "rdfs:isDefinedBy",
+                "skos:exactMatch",
+                "skos:closeMatch",
+                "skos:broadMatch",
+                "skos:narrowMatch",
+                "skos:relatedMatch",
+                "cause:directCause",
+                "cause:indirectCause",
+                "cause:prerequisite",
+                "cause:trigger",
+                "cause:enables",
+                "cause:prevents",
+                "intent:aimsTo",
+                "intent:intendedFor",
+                "intent:achieves",
+                "intent:facilitates",
+                "intent:motivates",
+                "axiom:necessaryFor",
+                "axiom:sufficientFor",
+                "axiom:mutuallyExclusive",
+                "axiom:derivedFrom",
+                "axiom:contradicts",
+                "axiom:implies",
+                "spatial:contains",
+                "spatial:within",
+                "spatial:connects",
+                "spatial:near",
+                "temporal:before",
+                "temporal:after",
+                "temporal:during",
+                "temporal:versionOf",
+                "temporal:hasVersion",
+                "part:hasPart",
+                "part:isPartOf",
+                "part:hasComponent",
+                "rel:references",
+                "rel:dependsOn",
+                "rel:influences",
+                "rel:creates",
+                "rel:modifies",
+                "rel:addressedTo",
+                "rel:has",
+                "rel:issuedBy",
+                "rel:linksTo",
+                "rel:party",
+                "rel:depicts",
+                "custody:sealedOn",
+                "custody:runsOn",
+                "custody:storedOn",
+                "identity:controls",
+                "identity:signsWith",
+                "identity:serves",
+                "identity:supersedes",
+                "identity:replicates"
+              ],
+              "x:ui": {
+                "widget": "predicate-selector",
+                "order": 1,
+                "groupByNamespace": true
+              }
+            },
+            "ytype": {
+              "type": "string",
+              "description": "Type of the object in this triple",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "type-selector",
+                "order": 2
+              }
+            },
+            "ytype_label": {
+              "type": "string",
+              "description": "Label of the object's type",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 3,
+                "hidden": true
+              }
+            },
+            "yobj": {
+              "type": "string",
+              "description": "Lookup path to the object (the object of the triple)",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "object-selector",
+                "order": 4,
+                "filterByType": true
+              }
+            },
+            "yobj_label": {
+              "type": "string",
+              "description": "Label of the object",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 5,
+                "hidden": true
+              }
+            },
+            "valid_from": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Optional: when this edge becomes valid (e.g. a key/role lifecycle window)"
+            },
+            "valid_until": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Optional: when this edge ceases to be valid"
+            }
+          },
+          "required": [
+            "predicate",
+            "ytype",
+            "ytype_label",
+            "yobj",
+            "yobj_label"
+          ]
+        }
+      },
+      "ytype": {
+        "type": "string",
+        "description": "Virtual path to the type definition",
+        "readOnly": true
+      },
+      "ytype_label": {
+        "type": "string",
+        "description": "Label of the type",
+        "readOnly": true
+      },
+      "ytype_version": {
+        "type": "string",
+        "description": "Semantic version of this object's OWN (concrete) type at the moment the object was written — the immutable record of which schema version validated it. Copied verbatim from that type definition's $version (e.g. a whoami yObj carries whoami's version, not base's). Combined with the versioned permalink ytypes/{name}/{version}/{name}.ytype it lets a reader re-validate the object against the exact historical schema, even after the type has moved on to a newer major.",
+        "x:pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+        "readOnly": true,
+        "x:autoAssign": true,
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 6,
+          "readonly": true,
+          "help": "Schema version this object was written against (auto-stamped from the type's $version)"
+        }
+      },
+      "ytype_uri": {
+        "type": "string",
+        "format": "uri",
+        "description": "OPTIONAL immutable, dereferenceable permalink to this object's own type definition AT the stamped version. For a globally-published type this is the canonical https://yettagam.net/ytypes/{name}/{version}/{name}.ytype; it is derived from ytype + ytype_version and MUST agree with them. Omitted for book-local types, which have no global permalink. yettagam.net serves every versioned permalink permanently and immutably, so this URL resolves the exact schema forever.",
+        "readOnly": true,
+        "x:autoAssign": true,
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 7,
+          "readonly": true,
+          "hidden": true
+        }
+      },
+      "anchor_path": {
+        "description": "Full yObj lookup path (including .yobj) of the immediate parent folder's list yObj — the object's up-pointer in the lookup-path tree",
+        "readOnly": true,
+        "type": "string",
+        "x:autoAssign": true,
+        "x:ui": {
+          "group": "Basic Information",
+          "order": 5,
+          "readonly": true,
+          "widget": "text"
+        }
+      },
+      "acting": {
+        "type": "string",
+        "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+        "description": "Who was acting. The opaque handle of the person on whose behalf this record was written, set when the key that signed it belongs to a group, role or shared machine rather than to that person, so the record names a person even though the signature does not. Absent when the signer is the author. The handle is eight characters of lowercase Crockford base32 (digits and letters without i, l, o, u); how handles are issued and kept is the directory's business, and a handle carries nothing personal. A consumer that needs every record of a shared signer attributed enforces that itself; the schema only makes the field available.",
+        "x:ui": {
+          "group": "Attribution",
+          "order": 1,
+          "widget": "text",
+          "readonly": true,
+          "help": "The person acting through a shared signer, by handle"
+        }
+      }
+    },
+    "required": [
+      "ytype",
+      "ytype_label",
+      "ytype_version",
+      "name",
+      "label",
+      "description",
+      "uuid"
+    ]
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "skill",
+  "label": "Skill",
+  "description": "A capability installed into a book — the descriptor for a mirrored agent-skill bundle (instructions + scripts + resources) that turns the book's content into an artifact. The descriptor is the machine-readable workflow contract; the bundle (its bytes) is stored separately and referenced (custody:storedOn) so the skill's version, role, and stages are queryable without reading the bundle. role gives composition: skills that produce, constrain, or verify compose in one book. origin carries provenance-of-source so a runtime can decide trust before executing. Skills it creates relate to their outputs via the base graph (rel:creates), not a field here.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "production": [
+        "rel:creates"
+      ],
+      "custody": [
+        "custody:storedOn"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "skill_version": {
+        "type": "string",
+        "description": "The bundle's own version (distinct from this type definition's $version)."
+      },
+      "role": {
+        "type": "string",
+        "description": "The skill's role in a workflow — 'produce' (emits an artifact), 'constrain' (sets rules other outputs conform to, e.g. a theme), or 'verify' (checks an artifact). x:enum is a hint.",
+        "x:enum": [
+          "produce",
+          "constrain",
+          "verify"
+        ]
+      },
+      "entrypoint": {
+        "type": "string",
+        "description": "Path within the bundle to the skill's entry document (e.g. SKILL.md) — what an agent reads to do the work. The one field a runnable skill must have."
+      },
+      "stages": {
+        "type": "array",
+        "description": "The workflow stages this skill defines (e.g. plan, draft, verify, host). These instantiate the generic conversational spine for this skill.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Stage name"
+            },
+            "description": {
+              "type": "string",
+              "description": "What the stage does"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "inputs": {
+        "type": "array",
+        "description": "What the skill consumes (free-form descriptors).",
+        "items": {
+          "type": "string"
+        }
+      },
+      "outputs": {
+        "type": "array",
+        "description": "What the skill produces (free-form descriptors).",
+        "items": {
+          "type": "string"
+        }
+      },
+      "origin": {
+        "type": "object",
+        "description": "Provenance of the bundle — where it was mirrored from and pinned to. Lets a runtime gate execution on trust.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Where the bundle came from (e.g. a repository URL)"
+          },
+          "ref": {
+            "type": "string",
+            "description": "The pinned revision — commit hash or tag"
+          }
+        }
+      },
+      "license": {
+        "type": "string",
+        "description": "SPDX identifier of the bundle's license (e.g. Apache-2.0)."
+      },
+      "bundle_hash": {
+        "type": "string",
+        "description": "Content hash of the mirrored bundle, for fixity."
+      }
+    },
+    "required": [
+      "entrypoint"
+    ]
+  }
+}

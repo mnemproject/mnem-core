@@ -1,0 +1,185 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "network_policy",
+  "label": "Network Policy",
+  "description": "The intended network reachability of a host: a provider-tagged firewall/security-group policy (its rules) plus a summary of how the guarded services are exposed. The declared intent, to be reconciled against observed connectivity.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "provider": {
+        "type": "string",
+        "description": "Provider / environment the policy lives in",
+        "x:enum": [
+          "gcp",
+          "aws",
+          "azure",
+          "on-prem",
+          "local",
+          "other"
+        ],
+        "x:ui": {
+          "group": "Network Policy",
+          "widget": "select",
+          "order": 1
+        }
+      },
+      "provider_ref": {
+        "type": "string",
+        "description": "Provider coordinates",
+        "x:ui": {
+          "group": "Network Policy",
+          "widget": "text",
+          "order": 2,
+          "help": "e.g. GCP network tag, AWS security-group id, Azure NSG, local ruleset name"
+        }
+      },
+      "exposure": {
+        "type": "string",
+        "description": "How the guarded service(s) are exposed (summary hint)",
+        "x:enum": [
+          "internal-only",
+          "public",
+          "gated",
+          "unknown"
+        ],
+        "x:ui": {
+          "group": "Network Policy",
+          "widget": "select",
+          "order": 3
+        }
+      },
+      "status": {
+        "type": "string",
+        "description": "Enforcement status",
+        "x:enum": [
+          "enforced",
+          "drifted",
+          "unknown"
+        ],
+        "x:ui": {
+          "group": "Network Policy",
+          "widget": "select",
+          "order": 4
+        }
+      },
+      "applies_to": {
+        "type": "string",
+        "description": "Reference to the host/machine this policy applies to",
+        "x:ui": {
+          "group": "Network Policy",
+          "widget": "text",
+          "order": 5,
+          "help": "machine reference"
+        }
+      },
+      "rules": {
+        "type": "array",
+        "description": "Ordered firewall rules",
+        "items": {
+          "type": "object",
+          "properties": {
+            "direction": {
+              "type": "string",
+              "description": "Traffic direction",
+              "x:enum": [
+                "ingress",
+                "egress"
+              ],
+              "x:ui": {
+                "group": "Rule",
+                "widget": "select",
+                "order": 1
+              }
+            },
+            "action": {
+              "type": "string",
+              "description": "Allow or deny",
+              "x:enum": [
+                "allow",
+                "deny"
+              ],
+              "x:ui": {
+                "group": "Rule",
+                "widget": "select",
+                "order": 2
+              }
+            },
+            "protocol": {
+              "type": "string",
+              "description": "Protocol",
+              "x:enum": [
+                "tcp",
+                "udp",
+                "icmp",
+                "all"
+              ],
+              "x:ui": {
+                "group": "Rule",
+                "widget": "select",
+                "order": 3
+              }
+            },
+            "ports": {
+              "type": "array",
+              "description": "Port numbers this rule covers",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "x:ui": {
+                "group": "Rule",
+                "widget": "array",
+                "order": 4
+              }
+            },
+            "source_ranges": {
+              "type": "array",
+              "description": "CIDR source/destination ranges",
+              "items": {
+                "type": "string"
+              },
+              "x:ui": {
+                "group": "Rule",
+                "widget": "array",
+                "order": 5
+              }
+            },
+            "purpose": {
+              "type": "string",
+              "description": "Why this rule exists",
+              "x:ui": {
+                "group": "Rule",
+                "widget": "text",
+                "order": 6,
+                "help": "Human-readable intent"
+              }
+            }
+          },
+          "required": [
+            "direction",
+            "action"
+          ]
+        },
+        "x:ui": {
+          "group": "Network Policy",
+          "widget": "array",
+          "order": 6,
+          "help": "Ingress/egress rules"
+        }
+      }
+    },
+    "required": []
+  }
+}

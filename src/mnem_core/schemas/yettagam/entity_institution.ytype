@@ -1,0 +1,35 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "3.1.0",
+  "$role": "type-definition",
+  "name": "entity_institution",
+  "label": "Institution",
+  "description": "An organisation that records refer to: a company, bank, agency, utility, school, club or any other body, whether it is a counterparty of a property or anything else a record is about.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/entity/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "catalog_slug": {
+        "type": "string",
+        "description": "Seeded institution-catalog slug when matched"
+      },
+      "registry_id": {
+        "type": "string",
+        "description": "Organization registry identifier in an external registry, when known"
+      },
+      "registry_scheme": {
+        "type": "string",
+        "description": "Identifier scheme for registry_id (e.g. SG-UEN, US-EIN, GB-CRN)"
+      }
+    },
+    "required": []
+  }
+}

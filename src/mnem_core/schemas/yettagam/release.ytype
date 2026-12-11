@@ -1,0 +1,210 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.1.0",
+  "$role": "type-definition",
+  "name": "release",
+  "label": "Release",
+  "description": "A kuri-pinned, publisher-signed snapshot of a project at a version \u2014 the unit the distribution layer trades in: what one archive publishes and another installs / acquires / forks / deploys. `version` + `kuri` are the pinned, verifiable identity (re-hash the content, confirm it matches); `outcome` is mode (a closed x:enum) \u00d7 genre (open); `terms` carry license/price for acquire-mode media. Immutable once cut \u2014 a new version supersedes the prior release. Graduated from mnem's book-local release (content/release.py). Cross-book lineage rides base.graph edges (temporal:versionOf the project, identity:supersedes the prior release) rather than scalar link fields. 1.1.0 (widening) adds optional distribution fields: `product` and `channel` (which release line this is), `released_at`, `artifacts[]` (the downloadable files, each by kuri with size, sha256, media type and platform), `source_revision`, `install_instructions` and `signature_scheme`, and the fields an updater needs to trust a record: `expires_at`, `min_host_version`, `artifacts[].files_sha256` and `signed_fields` (what `signature` covers).",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "lineage": [
+        "temporal:versionOf",
+        "temporal:hasVersion",
+        "identity:supersedes"
+      ],
+      "provenance": [
+        "rel:issuedBy",
+        "custody:sealedOn"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "version": {
+        "type": "string",
+        "description": "The release version tag (semver or a project-chosen label); part of the deterministic identity."
+      },
+      "kuri": {
+        "type": "string",
+        "description": "Content-addressed root (blake3 kuri) of the pinned snapshot \u2014 THE verification anchor. Anyone can re-hash the referenced content and confirm it matches."
+      },
+      "outcome": {
+        "type": "object",
+        "description": "How the release reaches its consumer (mode) and what kind of work it is (genre) \u2014 naming \u00a72's mode \u00d7 genre.",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "description": "Closed: how the outcome reaches a consumer.",
+            "x:enum": [
+              "install",
+              "deploy",
+              "acquire",
+              "fork"
+            ]
+          },
+          "genre": {
+            "type": "string",
+            "description": "Open metadata \u2014 the kind of work (film, album, dataset, template, skill \u2026)."
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "signature": {
+        "type": "string",
+        "description": "Publisher's signature (lower-case hex). Under YIP-0036 it is over the message: the domain `yettagam-release/v1` and a line feed, then the canonical JSON of the fields `signed_fields` lists (the default list when absent) that the record carries, plus `signed_fields` itself; an ed25519 record cut before 2027-01-01T00:00:00Z may instead be signed over the canonical JSON alone. It is verifiable only against a publisher key the verifier already trusts. 1.0.0 did not fix the signed bytes, so a signature made over other bytes before YIP-0036 is not verifiable under it."
+      },
+      "publisher": {
+        "type": "string",
+        "description": "ss58 address (or principal anchor) that signed the release, or a hex public key when `signature_scheme` names a raw-key scheme (e.g. ed25519). A signed record names it as YIP-0036's \"Schemes\" requires (64 lower-case hex for ed25519, an ss58 address for sr25519); a principal anchor names the publisher of an unsigned record only. May also be expressed as a rel:issuedBy edge."
+      },
+      "notes": {
+        "type": "string",
+        "description": "Human release notes \u2014 what changed in this version."
+      },
+      "terms": {
+        "type": "object",
+        "description": "Distribution terms. license: an SPDX id or a /ytypes/license/ reference; price: an offer {amount, currency}; delivery: whether acquisition grants access to the publisher's copy or replicates an owned copy into the acquirer's archive (naming \u00a73 / syndication \u00a74). Open \u2014 additionalProperties allowed so future terms widen without a break.",
+        "properties": {
+          "license": {
+            "type": "string",
+            "description": "SPDX id or a license-type reference."
+          },
+          "price": {
+            "type": "object",
+            "description": "An offer amount (money as a string to avoid float drift).",
+            "properties": {
+              "amount": {
+                "type": "string",
+                "description": "Decimal amount, as a string."
+              },
+              "currency": {
+                "type": "string",
+                "description": "ISO currency or a credit/token unit."
+              }
+            }
+          },
+          "delivery": {
+            "type": "string",
+            "description": "How acquisition delivers the work: 'grant' = a durable access grant (the bytes stay in the publisher's book); 'replica' = an owned copy pinned into the acquirer's own archive.",
+            "x:enum": [
+              "grant",
+              "replica"
+            ]
+          }
+        }
+      },
+      "product": {
+        "type": "string",
+        "description": "Identifier of the product or project this release belongs to (e.g. a package or app name). Together with `channel` it names one release line."
+      },
+      "channel": {
+        "type": "string",
+        "description": "The release channel (line) this release was cut on. Open: a site may use its own channel names.",
+        "x:enum": [
+          "stable",
+          "beta",
+          "nightly"
+        ]
+      },
+      "released_at": {
+        "type": "string",
+        "description": "When the release was cut (RFC 3339 date-time, UTC). Sites that shard releases by date use this.",
+        "format": "date-time"
+      },
+      "artifacts": {
+        "type": "array",
+        "description": "The downloadable files of this release. Each is addressed by kuri, so a mirror can verify it by re-hashing. For a release with one artifact, `kuri` is usually that artifact's kuri.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The bare file name a downloader saves it as (e.g. app-1.2.3.zip): no `/`, `\\`, `:` or control characters, and not `.` or `..`. A downloader rejects any other name rather than writing outside its folder (`:` would name a Windows drive or an NTFS stream).",
+              "pattern": "^(?!\\.\\.?$)[^/\\\\:\\x00-\\x1f]+$"
+            },
+            "kuri": {
+              "type": "string",
+              "description": "Content address (blake3 kuri) of the artifact's bytes."
+            },
+            "size": {
+              "type": "integer",
+              "description": "Size of the artifact in bytes.",
+              "minimum": 0
+            },
+            "sha256": {
+              "type": "string",
+              "description": "Lower-case hex SHA-256 of the bytes, for verifiers that use sha256 tools.",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "media_type": {
+              "type": "string",
+              "description": "IANA media type of the artifact (e.g. application/zip)."
+            },
+            "platform": {
+              "type": "string",
+              "description": "The platform the artifact is for, when a release ships one per platform (e.g. macos-arm64, linux-x86_64, windows-x86_64, any). Open."
+            },
+            "files_sha256": {
+              "type": "string",
+              "description": "Lower-case hex SHA-256 of the artifact's file manifest: a listing of the files the artifact unpacks to (for example a FILES.json inside a zip, naming each file with its size and hash). Lets a host that installs the artifact as an unpacked folder verify the folder, not only the archive. The manifest's format is the publisher's.",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "name",
+            "kuri"
+          ]
+        }
+      },
+      "source_revision": {
+        "type": "string",
+        "description": "The source revision the release was built from (a VCS commit id, a codebook commit kuri, or similar)."
+      },
+      "install_instructions": {
+        "type": "string",
+        "description": "Short human instructions for installing the release once downloaded."
+      },
+      "signature_scheme": {
+        "type": "string",
+        "description": "The algorithm of `signature`. A record that carries `signature` names it; a verifier refuses a signed record without it rather than guessing from `publisher`. `ed25519`: RFC 8032 Ed25519 over the message, with `publisher` as 64 lower-case hex characters (no 0x). `sr25519`: Schnorrkel with the signing context `substrate`, over the message or over `<Bytes>` + message + `</Bytes>` (a browser wallet's raw signing), with `publisher` as the account's ss58 address. Open.",
+        "x:enum": [
+          "sr25519",
+          "ed25519"
+        ]
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When this record stops being current (RFC 3339 date-time in UTC, `Z`). Compared as an instant, never as a string; a value that does not parse makes the record stale. A consumer that reads release records as an update feed treats a record past this time as stale and does not offer it as the newest release, so a frozen or replayed old feed cannot hold a host on an old version. Covered by the signature (see `signed_fields`). Absent: the record does not expire."
+      },
+      "min_host_version": {
+        "type": "string",
+        "description": "The lowest version of the host program (the shell, runtime or launcher that installs or runs the artifacts) that may install this release in place. A host older than this needs a new host first. Compared with the host's own version ordering; a plain integer such as \"3\" is a valid version."
+      },
+      "signed_fields": {
+        "type": "array",
+        "description": "The top-level fields `signature` covers, by name. It lists every field of YIP-0036's default list (in any order) and may add others; it never lists `signature`. A verifier rejects a record whose list omits a default-list field or names `signature`. The signed payload is the canonical JSON of the listed fields that the record carries, plus `signed_fields` itself (YIP-0036, \"The signing payload\"). Absent: the default list applies. A field not listed is not authenticated.",
+        "items": {
+          "type": "string",
+          "not": {
+            "const": "signature"
+          }
+        },
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "version",
+      "kuri"
+    ]
+  }
+}

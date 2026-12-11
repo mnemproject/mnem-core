@@ -1,0 +1,118 @@
+{
+ "_comment": "From docs/repo-boundaries-plan.md (mnem-archivist), Appendix A and C, measured 2026-12-08 on archivist d95ccbc6. Keys: 'b11-pre-1' and 'b11-pre-2' are the whole moves Appendix C puts before wave 1 and wave 2 (physical.*); '1'..'8' are the layers. The package __init__ files (content, mnembook) are not listed: core has its own __init__. Modules in a cycle must be in one layer (they are). Wave 0 (edge cuts) happens in the archivist before anything here. Added 2026-12-08 (wave 2): content.directory_common (layer 2: directory_machine imports it, wave 0 cut 1) and content.instants (layer 5: the leaf of wave 0 cut 4, first used by project_folder); both are in the archivist's docs/mnem-core-modules.txt but not in Appendix A's 82. Added 2026-12-09 (B11 wave a, layer 9): content.acting, permalink, seed_words, serving, treebook (Appendix D rows 7 and 8; acting is not in the plan's list but treebook imports it).",
+ "layers": {
+  "b11-pre-1": [
+   "physical.channel_config"
+  ],
+  "b11-pre-2": [
+   "physical.app_registry"
+  ],
+  "1": [
+   "content.addresses",
+   "content.artifact_naming",
+   "content.book_id",
+   "content.book_paths",
+   "content.code_channels",
+   "content.crypto",
+   "content.drive_types",
+   "content.endpoint_resolver",
+   "content.http_pool",
+   "content.ipfs_cid",
+   "content.keywrap",
+   "content.media_meta",
+   "content.pqkeys",
+   "content.principal",
+   "content.relay_tokens",
+   "content.reqauth",
+   "content.store",
+   "content.yff",
+   "mnembook.client"
+  ],
+  "2": [
+   "content.cloud_store",
+   "content.directory_common",
+   "content.directory_machine",
+   "content.files",
+   "content.keyring",
+   "content.pqbind",
+   "content.public_feed",
+   "content.recipient_keys",
+   "content.shard_audit",
+   "mnembook.cloud_chain",
+   "mnembook.relay_client",
+   "mnembook.transport"
+  ],
+  "3": [
+   "content.cascade",
+   "content.chunked",
+   "content.department_machine",
+   "content.native",
+   "content.navigate",
+   "content.operator_vault",
+   "content.predicates",
+   "content.rsync",
+   "content.schema",
+   "content.tree"
+  ],
+  "4": [
+   "content.action_log",
+   "content.archiver",
+   "content.book_local_types",
+   "content.commit",
+   "content.credential",
+   "content.directory_identity",
+   "content.drive_link",
+   "content.index_refresh",
+   "content.joinpackets",
+   "content.leaf",
+   "content.record_vocab",
+   "content.release_book",
+   "content.service",
+   "content.storage",
+   "content.treediff",
+   "content.vault"
+  ],
+  "5": [
+   "content.app_session",
+   "content.commit_root",
+   "content.instants",
+   "content.keygrants",
+   "content.kilai_types",
+   "content.mail",
+   "content.merge",
+   "content.project_folder",
+   "content.residents_settings",
+   "content.whoami"
+  ],
+  "6": [
+   "content.book_write",
+   "content.escrow",
+   "content.gateway_backend",
+   "content.gitbook",
+   "content.keydelivery",
+   "content.push",
+   "content.replicate",
+   "content.residents_jobs",
+   "content.transport"
+  ],
+  "7": [
+   "content.correspondence",
+   "content.envelope",
+   "content.index_sync",
+   "content.kilai",
+   "content.residents_copy"
+  ],
+  "8": [
+   "content.code_push",
+   "content.code_release",
+   "content.drive_sign"
+  ],
+  "9": [
+   "content.acting",
+   "content.permalink",
+   "content.seed_words",
+   "content.serving",
+   "content.treebook"
+  ]
+ }
+}

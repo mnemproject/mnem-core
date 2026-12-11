@@ -1,0 +1,141 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "storage",
+  "label": "Storage",
+  "description": "Where content BYTES live \u2014 the storage/ inventory folder. A byte-holder vessel discriminated by storage_kind (cloud_object_store | harddisk | vault | tape | other); kind-specific fields are optional. Distinct from location (a place): storage HOLDS BYTES, a location HOLDS OBJECTS \u2014 storage sits spatial:within a location, and content is custody:storedOn storage. Replaces storage_location + cloud_object_store (folded in as kinds); a hard disk is storage_kind=harddisk. Carries optional preservation/fixity state for long-term archiving.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "storage_kind": {
+        "type": "string",
+        "description": "What kind of byte-holder this is",
+        "x:enum": [
+          "cloud_object_store",
+          "harddisk",
+          "vault",
+          "tape",
+          "other"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "description": "Availability of the bytes",
+        "x:enum": [
+          "online",
+          "offline",
+          "archived",
+          "lost",
+          "decommissioned"
+        ]
+      },
+      "capacity_bytes": {
+        "type": "integer",
+        "description": "Total capacity in bytes"
+      },
+      "used_bytes": {
+        "type": "integer",
+        "description": "Bytes used"
+      },
+      "last_verified": {
+        "type": "string",
+        "format": "date-time",
+        "description": "Preservation: when fixity was last verified (re-derived the content hash)"
+      },
+      "fixity_anchor": {
+        "type": "string",
+        "description": "Preservation: the integrity anchor (e.g. the book root_kuri / a content hash) this medium is checked against"
+      },
+      "accessioned_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "Preservation: when this medium was taken into the archive"
+      },
+      "media_lifetime": {
+        "type": "string",
+        "description": "Preservation: expected service life before migration (e.g. '5y', '10y')"
+      },
+      "provider": {
+        "type": "string",
+        "description": "cloud_object_store: provider",
+        "x:enum": [
+          "gcp",
+          "aws",
+          "azure",
+          "on-prem",
+          "local",
+          "other"
+        ]
+      },
+      "provider_ref": {
+        "type": "string",
+        "description": "cloud_object_store: bucket / container reference or URI"
+      },
+      "region": {
+        "type": "string",
+        "description": "cloud_object_store: region"
+      },
+      "storage_class": {
+        "type": "string",
+        "description": "cloud_object_store: storage class / tier"
+      },
+      "account_ref": {
+        "type": "string",
+        "description": "cloud_object_store: cloud account / project reference"
+      },
+      "disk_type": {
+        "type": "string",
+        "description": "harddisk: HDD / SSD / etc."
+      },
+      "filesystem": {
+        "type": "string",
+        "description": "harddisk: filesystem"
+      },
+      "volume_label": {
+        "type": "string",
+        "description": "harddisk: volume label"
+      },
+      "partition_uuid": {
+        "type": "string",
+        "description": "harddisk: partition UUID"
+      },
+      "encryption": {
+        "type": "string",
+        "description": "Encryption at rest (e.g. provider-managed / customer-managed / LUKS / FileVault)"
+      },
+      "make": {
+        "type": "string",
+        "description": "physical media (harddisk/tape): manufacturer"
+      },
+      "model": {
+        "type": "string",
+        "description": "physical media (harddisk/tape): model"
+      },
+      "serial_number": {
+        "type": "string",
+        "description": "physical media (harddisk/tape): the stable physical identity \u2014 re-identify an offline/remounted medium"
+      },
+      "connection_interface": {
+        "type": "string",
+        "description": "physical media (harddisk/tape): interface, e.g. USB / SATA / Thunderbolt"
+      },
+      "manufactured_year": {
+        "type": "integer",
+        "description": "physical media (harddisk/tape): year manufactured"
+      }
+    },
+    "required": [
+      "storage_kind"
+    ]
+  }
+}

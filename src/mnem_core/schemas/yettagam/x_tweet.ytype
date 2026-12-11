@@ -1,0 +1,432 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.1.0",
+  "$role": "type-definition",
+  "name": "x_tweet",
+  "label": "X Tweet",
+  "description": "X (Twitter) tweet archive with platform-specific metadata and downloaded media",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/platform_specific/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "platform": {
+        "type": "string",
+        "description": "Platform identifier (youtube, twitter, instagram, reddit, etc.)",
+        "x:ui": {
+          "group": "Source Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "twitter",
+          "help": "Platform identifier"
+        }
+      },
+      "platform_content_id": {
+        "type": "string",
+        "description": "Platform-specific content ID (e.g., YouTube video ID, Twitter tweet ID)",
+        "x:ui": {
+          "group": "Source Information",
+          "widget": "text",
+          "order": 3,
+          "placeholder": "1234567890123456789",
+          "help": "Unique identifier for this content on the platform"
+        }
+      },
+      "post_processing_required": {
+        "type": "boolean",
+        "description": "Whether this yobj requires post-processing",
+        "default": true,
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "checkbox",
+          "order": 1,
+          "readOnly": true,
+          "help": "Indicates if this X tweet requires post-processing (downloading media)"
+        }
+      },
+      "post_processing_type": {
+        "type": "string",
+        "description": "Type of post-processing required",
+        "default": "download_x_tweet_media",
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "text",
+          "order": 2,
+          "readOnly": true,
+          "help": "Type of post-processing: download_x_tweet_media"
+        }
+      },
+      "media_yobj_list": {
+        "type": "array",
+        "description": "List of media yobjs (videos, images, audio, etc.) associated with this platform content",
+        "x:ui": {
+          "group": "Media",
+          "widget": "array",
+          "order": 1,
+          "help": "Media objects extracted from this platform content"
+        },
+        "items": {
+          "type": "object",
+          "properties": {
+            "ytype": {
+              "type": "string",
+              "description": "Type of media yobj",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 1
+              }
+            },
+            "ytype_label": {
+              "type": "string",
+              "description": "Label of media yobj type",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 2
+              }
+            },
+            "yobj": {
+              "type": "string",
+              "description": "VFS path to media yobj",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 3
+              }
+            },
+            "yobj_label": {
+              "type": "string",
+              "description": "Label of media yobj",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 4
+              }
+            },
+            "size": {
+              "type": "integer",
+              "description": "Size of media file in bytes",
+              "minimum": 0,
+              "x:ui": {
+                "widget": "number",
+                "order": 5,
+                "help": "File size in bytes"
+              }
+            },
+            "quality": {
+              "type": "string",
+              "description": "Quality identifier (e.g., 'high', 'low', '1080p', '720p')",
+              "x:ui": {
+                "widget": "text",
+                "order": 6,
+                "placeholder": "original",
+                "help": "Quality level or resolution"
+              }
+            },
+            "format": {
+              "type": "string",
+              "description": "Media format (e.g., 'mp4', 'webm', 'jpg', 'png', 'gif')",
+              "x:ui": {
+                "widget": "text",
+                "order": 7,
+                "placeholder": "mp4",
+                "help": "File format/extension"
+              }
+            }
+          },
+          "required": [
+            "ytype",
+            "yobj"
+          ]
+        }
+      },
+      "x_tweet_id": {
+        "type": "string",
+        "description": "X/Twitter tweet ID",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "1234567890123456789",
+          "help": "X/Twitter tweet ID"
+        }
+      },
+      "x_tweet_url": {
+        "type": "string",
+        "format": "uri",
+        "description": "X/Twitter tweet URL",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "https://x.com/username/status/1234567890123456789",
+          "help": "Full URL to the tweet"
+        }
+      },
+      "x_tweet_text": {
+        "type": "string",
+        "description": "Full text content of the tweet",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "textarea",
+          "order": 3,
+          "rows": 5,
+          "placeholder": "Tweet text...",
+          "help": "Complete text content of the tweet"
+        }
+      },
+      "x_author_username": {
+        "type": "string",
+        "description": "X/Twitter username (handle) of the author",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 4,
+          "placeholder": "@username",
+          "help": "Username/handle of the tweet author"
+        }
+      },
+      "x_author_display_name": {
+        "type": "string",
+        "description": "Display name of the author",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 5,
+          "placeholder": "Display Name",
+          "help": "Display name of the tweet author"
+        }
+      },
+      "x_author_id": {
+        "type": "string",
+        "description": "X/Twitter user ID of the author",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 6,
+          "placeholder": "123456789",
+          "help": "User ID of the tweet author"
+        }
+      },
+      "x_posted_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When the tweet was posted",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "datetime",
+          "order": 7,
+          "help": "Timestamp when the tweet was posted"
+        }
+      },
+      "x_like_count": {
+        "type": "integer",
+        "description": "Like count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "X Statistics",
+          "widget": "number",
+          "order": 1,
+          "placeholder": "0",
+          "help": "Number of likes when archived"
+        }
+      },
+      "x_retweet_count": {
+        "type": "integer",
+        "description": "Retweet count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "X Statistics",
+          "widget": "number",
+          "order": 2,
+          "placeholder": "0",
+          "help": "Number of retweets when archived"
+        }
+      },
+      "x_reply_count": {
+        "type": "integer",
+        "description": "Reply count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "X Statistics",
+          "widget": "number",
+          "order": 3,
+          "placeholder": "0",
+          "help": "Number of replies when archived"
+        }
+      },
+      "x_quote_count": {
+        "type": "integer",
+        "description": "Quote tweet count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "X Statistics",
+          "widget": "number",
+          "order": 4,
+          "placeholder": "0",
+          "help": "Number of quote tweets when archived"
+        }
+      },
+      "x_view_count": {
+        "type": "integer",
+        "description": "View count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "X Statistics",
+          "widget": "number",
+          "order": 5,
+          "placeholder": "0",
+          "help": "Number of views when archived"
+        }
+      },
+      "x_bookmark_count": {
+        "type": "integer",
+        "description": "Bookmark count at time of archive",
+        "minimum": 0,
+        "x:ui": {
+          "group": "X Statistics",
+          "widget": "number",
+          "order": 6,
+          "placeholder": "0",
+          "help": "Number of bookmarks when archived"
+        }
+      },
+      "x_is_retweet": {
+        "type": "boolean",
+        "description": "Whether this is a retweet",
+        "default": false,
+        "x:ui": {
+          "group": "X Information",
+          "widget": "checkbox",
+          "order": 8,
+          "help": "Whether this tweet is a retweet"
+        }
+      },
+      "x_is_quote_tweet": {
+        "type": "boolean",
+        "description": "Whether this is a quote tweet",
+        "default": false,
+        "x:ui": {
+          "group": "X Information",
+          "widget": "checkbox",
+          "order": 9,
+          "help": "Whether this tweet is a quote tweet"
+        }
+      },
+      "x_is_reply": {
+        "type": "boolean",
+        "description": "Whether this is a reply",
+        "default": false,
+        "x:ui": {
+          "group": "X Information",
+          "widget": "checkbox",
+          "order": 10,
+          "help": "Whether this tweet is a reply"
+        }
+      },
+      "x_reply_to_tweet_id": {
+        "type": "string",
+        "description": "Tweet ID this is replying to (if applicable)",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 11,
+          "placeholder": "1234567890123456789",
+          "help": "ID of the tweet this is replying to"
+        }
+      },
+      "x_quoted_tweet_id": {
+        "type": "string",
+        "description": "Tweet ID being quoted (if applicable)",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 12,
+          "placeholder": "1234567890123456789",
+          "help": "ID of the tweet being quoted"
+        }
+      },
+      "x_retweeted_tweet_id": {
+        "type": "string",
+        "description": "Tweet ID being retweeted (if applicable)",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 13,
+          "placeholder": "1234567890123456789",
+          "help": "ID of the tweet being retweeted"
+        }
+      },
+      "x_hashtags": {
+        "type": "array",
+        "description": "Hashtags in the tweet",
+        "items": {
+          "type": "string"
+        },
+        "x:ui": {
+          "group": "X Information",
+          "widget": "array",
+          "order": 14,
+          "help": "Hashtags found in the tweet"
+        }
+      },
+      "x_mentions": {
+        "type": "array",
+        "description": "Mentioned usernames in the tweet",
+        "items": {
+          "type": "string"
+        },
+        "x:ui": {
+          "group": "X Information",
+          "widget": "array",
+          "order": 15,
+          "help": "Usernames mentioned in the tweet"
+        }
+      },
+      "x_media_types": {
+        "type": "array",
+        "description": "Types of media in the tweet (photo, video, gif, etc.)",
+        "items": {
+          "type": "string"
+        },
+        "x:ui": {
+          "group": "X Information",
+          "widget": "array",
+          "order": 16,
+          "help": "Types of media attached to the tweet"
+        }
+      },
+      "x_language": {
+        "type": "string",
+        "description": "Language code of the tweet",
+        "x:ui": {
+          "group": "X Information",
+          "widget": "text",
+          "order": 17,
+          "placeholder": "en",
+          "help": "Language code (ISO 639-1)"
+        }
+      },
+      "x_sensitive_content": {
+        "type": "boolean",
+        "description": "Whether the tweet contains sensitive content",
+        "default": false,
+        "x:ui": {
+          "group": "X Information",
+          "widget": "checkbox",
+          "order": 18,
+          "help": "Whether the tweet is marked as sensitive"
+        }
+      }
+    },
+    "required": []
+  }
+}

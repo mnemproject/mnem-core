@@ -1,0 +1,58 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "rsvp",
+  "label": "RSVP",
+  "description": "An attendance edge \u2014 deposited by an attendee into the EVENT's book through the generic ingress (naming \u00a73). Cross-archive: the attendee is elsewhere, the record lands in the event host's book, so the shape must be shared. Keyed on (attendee, event): a re-rsvp supersedes (change your response). Pairs with an event listing/publication (`event` points at it; the temporal split of the syndication plane makes an rsvp on a future event roll into attendance provenance once it passes).",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "attendance": [
+        "rel:references",
+        "intent:intendedFor"
+      ],
+      "temporal": [
+        "temporal:before",
+        "temporal:during"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "attendee": {
+        "type": "string",
+        "description": "The ss58/principal responding \u2014 the edge's author (the depositor)."
+      },
+      "event": {
+        "type": "string",
+        "description": "The event this responds to \u2014 a listing/publication/event ref (kuri/anchor). May also be a rel:references edge."
+      },
+      "response": {
+        "type": "string",
+        "description": "The attendance response.",
+        "x:enum": [
+          "going",
+          "maybe",
+          "declined"
+        ]
+      },
+      "created_at": {
+        "type": "string",
+        "description": "ISO-8601 time the response was authored/updated."
+      }
+    },
+    "required": [
+      "attendee",
+      "event",
+      "response",
+      "created_at"
+    ]
+  }
+}

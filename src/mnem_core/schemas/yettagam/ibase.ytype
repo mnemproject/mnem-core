@@ -1,0 +1,37 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "ibase",
+  "label": "iBase",
+  "description": "Extends base to include a standard thumbnail image",
+  "kind": "abstract",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "thumbnail": {
+        "type": "object",
+        "properties": {
+          "ypath": {
+            "type": "string",
+            "description": "Path to the thumbnail image within the channel. Recommended format: JPG 1280x720 <500KB"
+          }
+        },
+        "required": [
+          "ypath"
+        ]
+      }
+    },
+    "required": [
+      "thumbnail"
+    ]
+  }
+}

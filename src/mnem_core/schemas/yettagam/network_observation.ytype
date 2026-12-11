@@ -1,0 +1,103 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "network_observation",
+  "label": "Network Observation",
+  "description": "A point-in-time snapshot of a host's observed network connectivity (its live peers). The capability/actual side that pairs with network_policy's declared intent for reconciliation.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "observed_at": {
+        "type": "string",
+        "x:format": "date-time",
+        "description": "ISO-8601 time the snapshot was taken",
+        "x:ui": {
+          "group": "Network Observation",
+          "widget": "datetime",
+          "order": 1
+        }
+      },
+      "subject": {
+        "type": "string",
+        "description": "The host/node that made the observation",
+        "x:ui": {
+          "group": "Network Observation",
+          "widget": "text",
+          "order": 2,
+          "help": "machine reference"
+        }
+      },
+      "peers": {
+        "type": "array",
+        "description": "Observed peers at the snapshot time",
+        "items": {
+          "type": "object",
+          "properties": {
+            "peer_id": {
+              "type": "string",
+              "description": "Peer identifier",
+              "x:ui": {
+                "group": "Peer",
+                "widget": "text",
+                "order": 1,
+                "help": "Stable peer id"
+              }
+            },
+            "address": {
+              "type": "string",
+              "description": "Network address / multiaddr",
+              "x:ui": {
+                "group": "Peer",
+                "widget": "text",
+                "order": 2,
+                "help": "Observed address of the peer"
+              }
+            },
+            "direction": {
+              "type": "string",
+              "description": "Connection direction",
+              "x:enum": [
+                "inbound",
+                "outbound"
+              ],
+              "x:ui": {
+                "group": "Peer",
+                "widget": "select",
+                "order": 3
+              }
+            },
+            "reserved": {
+              "type": "boolean",
+              "description": "Whether the peer is in the node's reserved set",
+              "x:ui": {
+                "group": "Peer",
+                "widget": "switch",
+                "order": 4
+              }
+            }
+          },
+          "required": [
+            "peer_id"
+          ]
+        },
+        "x:ui": {
+          "group": "Network Observation",
+          "widget": "array",
+          "order": 3,
+          "help": "Live peer connections"
+        }
+      }
+    },
+    "required": []
+  }
+}

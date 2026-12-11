@@ -1,0 +1,73 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "account",
+  "label": "Account",
+  "description": "Abstract: a node that lists its evidence (it is a list) and carries item state \u2014 a folder that is also an account",
+  "kind": "abstract",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/list/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the object (used in path)"
+      },
+      "label": {
+        "type": "string",
+        "description": "Human-readable label"
+      },
+      "description": {
+        "type": "string",
+        "description": "Description of the object"
+      },
+      "uuid": {
+        "type": "string",
+        "description": "Unique identifier for the object"
+      },
+      "class": {
+        "type": "string",
+        "description": "The kind tracked, e.g. internet, electricity, insurance_certificate"
+      },
+      "status": {
+        "type": "string",
+        "description": "active | dormant | closed | unknown"
+      },
+      "counterparty": {
+        "type": "string",
+        "description": "Lookup path of the counterparty entity yObj (the 'who'), when known"
+      },
+      "cadence": {
+        "type": "object",
+        "description": "Recurrence that drives missing-info derivation; absent for one-shot items",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "monthly | quarterly | annual | once | irregular"
+          },
+          "anchor": {
+            "type": "string",
+            "description": "ISO date the cycle anchors to, when known"
+          }
+        }
+      },
+      "facts": {
+        "type": "object",
+        "description": "Open key/value map of the item's current state (account_ref, plan, meter_id, valid_until, \u2026)",
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "class",
+      "status"
+    ]
+  }
+}

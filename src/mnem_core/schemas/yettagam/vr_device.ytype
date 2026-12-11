@@ -1,0 +1,184 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "3.0.0",
+  "$role": "type-definition",
+  "name": "vr_device",
+  "label": "VR Device",
+  "description": "Type for VR device content",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/hardware/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the VR device (will be used in path)",
+        "x:pattern": "^[a-zA-Z0-9_-]+$",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "Enter device name",
+          "help": "Unique identifier for this VR device (alphanumeric, dash, underscore)"
+        }
+      },
+      "label": {
+        "type": "string",
+        "description": "Human-readable label for the VR device",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "Enter display name",
+          "help": "A readable name for displaying this VR device"
+        }
+      },
+      "description": {
+        "type": "string",
+        "description": "Description of the VR device",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "textarea",
+          "order": 3,
+          "rows": 3,
+          "placeholder": "Describe this VR device..."
+        }
+      },
+      "make": {
+        "type": "string",
+        "description": "Manufacturer of the VR device",
+        "x:enum": [
+          "Meta",
+          "HTC",
+          "Valve",
+          "Sony",
+          "Pico",
+          "Varjo",
+          "HP",
+          "Samsung",
+          "Google",
+          "Apple",
+          "Other"
+        ],
+        "x:ui": {
+          "group": "Device Specifications",
+          "widget": "select",
+          "order": 2,
+          "placeholder": "Select manufacturer",
+          "help": "The company that manufactured this VR device"
+        }
+      },
+      "model": {
+        "type": "string",
+        "description": "Model name of the VR device",
+        "x:ui": {
+          "group": "Device Specifications",
+          "widget": "text",
+          "order": 3,
+          "placeholder": "Enter model name",
+          "help": "Specific model (e.g. Quest 2, Quest 3, Vive Pro 2)"
+        }
+      },
+      "platform": {
+        "type": "string",
+        "description": "VR platform/ecosystem",
+        "x:enum": [
+          "Meta Horizon",
+          "SteamVR",
+          "PlayStation VR",
+          "Pico OS",
+          "Varjo Base",
+          "Windows Mixed Reality",
+          "Standalone",
+          "Other"
+        ],
+        "x:ui": {
+          "group": "Device Specifications",
+          "widget": "select",
+          "order": 5,
+          "placeholder": "Select platform",
+          "help": "The VR platform or ecosystem this device uses"
+        }
+      },
+      "tracking_type": {
+        "type": "string",
+        "description": "Type of tracking system",
+        "x:enum": [
+          "Inside-out",
+          "Outside-in",
+          "Lighthouse",
+          "Constellation",
+          "Mixed",
+          "Other"
+        ],
+        "x:ui": {
+          "group": "Technical Specifications",
+          "widget": "select",
+          "order": 1,
+          "placeholder": "Select tracking type",
+          "help": "The tracking technology used by this device"
+        }
+      },
+      "display_resolution": {
+        "type": "string",
+        "description": "Display resolution per eye",
+        "x:ui": {
+          "group": "Technical Specifications",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "e.g. 1832x1920",
+          "help": "Resolution per eye (width x height)"
+        }
+      },
+      "refresh_rate": {
+        "type": "number",
+        "description": "Display refresh rate in Hz",
+        "x:ui": {
+          "group": "Technical Specifications",
+          "widget": "number",
+          "order": 3,
+          "placeholder": "e.g. 90",
+          "help": "Refresh rate in Hertz (e.g. 72, 90, 120)"
+        }
+      },
+      "field_of_view": {
+        "type": "number",
+        "description": "Field of view in degrees",
+        "x:ui": {
+          "group": "Technical Specifications",
+          "widget": "number",
+          "order": 4,
+          "placeholder": "e.g. 110",
+          "help": "Field of view in degrees"
+        }
+      },
+      "manufactured_year": {
+        "type": "number",
+        "description": "Year the VR device was manufactured",
+        "x:minimum": 2010,
+        "x:maximum": 2030,
+        "x:ui": {
+          "group": "Device Specifications",
+          "widget": "number",
+          "order": 4,
+          "placeholder": "Enter year",
+          "help": "Manufacturing year (e.g. 2021, 2023)"
+        }
+      }
+    },
+    "required": [
+      "make",
+      "model",
+      "manufactured_year",
+      "platform",
+      "tracking_type"
+    ]
+  }
+}

@@ -1,0 +1,168 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "3.3.0",
+  "$role": "type-definition",
+  "name": "principal",
+  "label": "Principal",
+  "description": "A stable identity \u2014 a person or an organization \u2014 that controls addresses (keys) and infrastructure. The principals/ inventory folder. A SELF-VERIFYING co-signed claim: each address the principal controls signs the principal_id (recorded in proof[]) and is referenced by an identity:controls edge \u2014 addresses are NOT embedded. Carries an optional X25519 enc_key (the target for sealed read-grant key handoff). Replaces YIP-0004's embedded keys[]/endpoints[]/single-proof: keys are now address yObjs (identity:controls); endpoints/peer_id live on service; secret custody on credential. Adds an optional self-declared `profile` (full_name/email/role/organization/contact/timezone/bio) \u2014 the human/org behind the keys, for recognition + operator visibility; SELF-ASSERTED, not chain-verified (only proof[] attests the key bindings). 3.3.0 (post-quantum): proof[].algo admits ml-dsa-87 and sr25519+ml-dsa-87 (a proof item may carry public_key and pq_signature); optional enc_keys[] lists encryption keys by scheme (e.g. x25519+ml-kem-1024).",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "principal_id": {
+        "type": "string",
+        "description": "Stable identity id \u2014 the value each controlled address co-signs"
+      },
+      "principal_kind": {
+        "type": "string",
+        "description": "Typically a person or an organization. (service/node identities are the service type; x:enum is a hint, leaving room for e.g. an autonomous agent that holds its own keys.)",
+        "x:enum": [
+          "person",
+          "org"
+        ]
+      },
+      "display_name": {
+        "type": "string",
+        "description": "Human-readable name of the principal"
+      },
+      "enc_key": {
+        "type": "string",
+        "description": "X25519 public encryption key \u2014 the target for sealed read-grant key handoff (NOT a signing/ss58 address). Its integrity comes from the principal yObj being content-addressed + anchored on-chain via the inventory channel root (a relayed copy is verified by its kuri); proof[] attests the address-binding, not enc_key."
+      },
+      "proof": {
+        "type": "array",
+        "description": "The co-signed claim: one entry per controlled address, each signing the principal_id \u2014 self-verifying and forgery-proof (no one can fold your address into their principal without your key); supports multisig / key-rotation overlap. The signed_by addresses should correspond to the principal's identity:controls edges.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "signed_by": {
+              "type": "string",
+              "description": "The address that signed (lookup path to its address yObj, or the ss58 string)"
+            },
+            "algo": {
+              "type": "string",
+              "description": "Signature scheme. For the existing schemes the signed bytes are the application's principal_id claim, unchanged. For ml-dsa-87 and sr25519+ml-dsa-87 the signed message is fixed: M = UTF-8(\"yettagam-principal/v1:\" + principal_id + \":\" + lowercase-hex(SHA-256(public_key bytes))), so every half covers the ML-DSA-87 key it vouches for. ML-DSA-87 is pure ML-DSA (FIPS 204, not HashML-DSA) with context string \"yettagam-principal/v1\". The sr25519 half signs M as YIP-0036 specifies sr25519: Schnorrkel signing context \"substrate\", over M itself or over M wrapped as <Bytes> + M + </Bytes> (what a browser wallet produces), and no other wrapping. sr25519+ml-dsa-87 is a hybrid: signature holds the sr25519 signature over M and pq_signature the ML-DSA-87 signature over M; the proof holds only if both verify. signed_by is the ss58 address the key acts for. A verifier that relies on the ML-DSA-87 half (in particular after a post-quantum cutover, when sr25519 can be forged) accepts public_key only if it equals a key bound to signed_by where the verifier trusts the binding (address bound_keys[] with an authoritative bound_in, e.g. the chain); the in-band public_key is a lookup hint, never proof of ownership.",
+              "x:enum": [
+                "sr25519",
+                "ed25519",
+                "secp256k1",
+                "ecdsa",
+                "rsa",
+                "ml-dsa-87",
+                "sr25519+ml-dsa-87",
+                "other"
+              ]
+            },
+            "signature": {
+              "type": "string",
+              "description": "Signature over the principal_id claim"
+            },
+            "signed_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When this co-signature was produced"
+            },
+            "public_key": {
+              "type": "string",
+              "x:pattern": "^[a-f0-9]+$",
+              "description": "The ML-DSA-87 public key (hex, 2,592 bytes) for ml-dsa-87 and for the ML-DSA-87 half of a hybrid: it cannot be recovered from an ss58 address. Its SHA-256 is inside the signed message (see algo). Omitted for sr25519/ed25519, where the address is the key."
+            },
+            "pq_signature": {
+              "type": "string",
+              "x:pattern": "^[a-f0-9]+$",
+              "description": "For algo sr25519+ml-dsa-87: the ML-DSA-87 signature (hex, 4,627 bytes) over M, context \"yettagam-principal/v1\" (see algo)."
+            }
+          },
+          "required": [
+            "signed_by",
+            "algo",
+            "signature"
+          ]
+        }
+      },
+      "profile": {
+        "type": "object",
+        "description": "Self-declared, self-asserted info about the human/org behind the keys (GECOS-like). For recognition + 'who is this' in the operator panel. NOT chain-verified \u2014 only proof[] attests the key bindings. All sub-fields optional; sites may add their own.",
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "description": "Full name of the person / organization"
+          },
+          "email": {
+            "type": "string",
+            "description": "Contact email"
+          },
+          "role": {
+            "type": "string",
+            "description": "Role or title (free-form)"
+          },
+          "organization": {
+            "type": "string",
+            "description": "Affiliated organization"
+          },
+          "contact": {
+            "type": "string",
+            "description": "Other contact \u2014 phone, handle, or URL"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone, e.g. Asia/Singapore"
+          },
+          "bio": {
+            "type": "string",
+            "description": "Short free-text bio / notes"
+          }
+        }
+      },
+      "enc_keys": {
+        "type": "array",
+        "description": "Encryption public keys by scheme, beside the legacy single enc_key (X25519). A sealer uses the strongest scheme it supports (prefer x25519+ml-kem-1024) and falls back to enc_key. If an x25519 entry is present together with enc_key they must be equal. Like enc_key, these are attested by the principal yObj being content-addressed and anchored on chain, not by proof[].",
+        "items": {
+          "type": "object",
+          "properties": {
+            "scheme": {
+              "type": "string",
+              "description": "Key scheme",
+              "x:enum": [
+                "x25519",
+                "ml-kem-1024",
+                "x25519+ml-kem-1024",
+                "other"
+              ]
+            },
+            "key": {
+              "type": "string",
+              "x:pattern": "^[a-f0-9]+$",
+              "description": "Public key, hex. For x25519+ml-kem-1024: the 32-byte X25519 key followed by the 1,568-byte ML-KEM-1024 key (1,600 bytes; note X-Wing and TLS X25519MLKEM768 put the ML-KEM key first). The scheme value names the key encoding only; how a sealer combines the two shared secrets is the application's construction."
+            },
+            "derivation": {
+              "type": "string",
+              "description": "Optional label of how the key derives from the identity's seed, so a holder of the recovery words can re-derive it (free-form, e.g. hkdf-sha256(seed)/<app>-enc-mlkem1024/v1)."
+            },
+            "added_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When this key was published"
+            }
+          },
+          "required": [
+            "scheme",
+            "key"
+          ]
+        }
+      }
+    },
+    "required": [
+      "principal_id",
+      "principal_kind"
+    ]
+  }
+}

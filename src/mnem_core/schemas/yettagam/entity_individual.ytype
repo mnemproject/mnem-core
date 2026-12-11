@@ -1,0 +1,30 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "3.1.0",
+  "$role": "type-definition",
+  "name": "entity_individual",
+  "label": "Individual",
+  "description": "A real person that records refer to: someone shown in, named in or party to a record (a tenant, a team member, a person in a photo). Not an identity: a person who signs has a directory record (actant, with its identity, YIP-0034), and the entity links to that record with owl:sameAs. Kept minimal (names, aliases, first_evidence_path): never identified from a face or a voice, nothing biometric, no contact details.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/entity/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "masked_identifiers": {
+        "type": "array",
+        "description": "Masked stable identifiers (e.g. id last-4) \u2014 never full identity numbers",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": []
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "north_star",
+  "label": "North Star",
+  "description": "The goal a book is run toward — the single intention everything in the book accretes toward. The defining object of a project (a book run toward a north star). Its disposition is descriptive, not structural: 'generative' (make what isn't yet — a film, a game) and 'custodial' (preserve what is — an archive, an inventory) are reached the same way, by a book accreting toward the goal over time. A book carries one current north_star (it versions as the goal clarifies); progress toward it is tracked by milestone yObjs, and definition_of_done states only the verifiable bar, never aesthetic judgement.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "aim": [
+        "intent:aimsTo",
+        "intent:achieves"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "outcome": {
+        "type": "string",
+        "description": "What success looks like, in prose — the goal stated plainly. The one field every north star has."
+      },
+      "disposition": {
+        "type": "string",
+        "description": "The flavour of the goal: 'generative' (make what does not exist yet) or 'custodial' (preserve what already exists). Descriptive, not a different machine — both accrete over time. x:enum is a hint; sites may use their own values.",
+        "x:enum": [
+          "generative",
+          "custodial"
+        ]
+      },
+      "kind": {
+        "type": "string",
+        "description": "Whether the goal terminates ('terminal' — reaches done and may be preserved) or never completes ('perpetual' — a sustained practice that harvests snapshots instead of finishing).",
+        "x:enum": [
+          "terminal",
+          "perpetual"
+        ]
+      },
+      "capture_cadence": {
+        "type": "string",
+        "description": "How content arrives: 'continuous' (exhaust of the work — calls, commits) or 'deliberate' (filed on purpose).",
+        "x:enum": [
+          "continuous",
+          "deliberate"
+        ]
+      },
+      "definition_of_done": {
+        "type": "array",
+        "description": "The verifiable bar for completion — structural, checkable criteria only (e.g. 'a picture-locked cut exists'). Never aesthetic judgement; that stays with the operator. May be empty/absent for a perpetual goal.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "criterion": {
+              "type": "string",
+              "description": "A single verifiable condition for done-ness"
+            }
+          },
+          "required": [
+            "criterion"
+          ]
+        }
+      },
+      "constraints": {
+        "type": "array",
+        "description": "Free-form constraints on the work — deadline, budget, medium, scope. Each a short string.",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "outcome"
+    ]
+  }
+}

@@ -1,0 +1,213 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.2.0",
+  "$role": "type-definition",
+  "name": "whoami",
+  "label": "Whoami",
+  "description": "The operator's self-serve operational identity leaf in their principal book \u2014 who they are (operator_address + enc_public_hex), which principal book / custodian / deployment they belong to, and the PROJECTS they hold roles on. v2.0.0 renames the old `applications[]` to `projects[]` (naming \u00a77/\u00a78): `projects` is required; `applications` is kept as a DEPRECATED optional so old leaves still read, but new leaves never write it. Breaking vs 1.0.0 (an applications-only whoami does not satisfy the 2.0.0 required set \u2014 re-emit it).",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "operator_address": {
+        "type": "string",
+        "description": "The operator's current ss58 address. Addresses are DISPENSABLE (rotate, never recover): a rotation re-files this whoami with the successor address; identity continuity lives in the principal."
+      },
+      "enc_public_hex": {
+        "type": "string",
+        "description": "The operator's X25519 public key (64 hex chars) \u2014 the seal target for keys/correspondence/relay deliveries. Must match the enc_key attested on the operator's principal; the private half never enters any book."
+      },
+      "principal_book": {
+        "type": "object",
+        "description": "This book \u2014 where this whoami lives.",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "The operator's principal book uuid (canonical uuid5 of genesis:channel)"
+          },
+          "channel": {
+            "type": "integer",
+            "description": "The principal book's channel id"
+          }
+        },
+        "required": [
+          "uuid",
+          "channel"
+        ]
+      },
+      "custodian": {
+        "type": "object",
+        "description": "How to reach the custodian \u2014 the correspondence config. Verify before trusting: GET <index_url>/books/<request_book>/root_kuri must return a real root. The request book may be served by the SAME index as content books or a separate one \u2014 the probe, not an assumption, decides.",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The custodian's ss58 address"
+          },
+          "principal_book": {
+            "type": "string",
+            "description": "The custodian's own principal book uuid \u2014 read-only pointer to the custodian's whoami/policy surface"
+          },
+          "request_book": {
+            "type": "string",
+            "description": "THE custodian's request book uuid \u2014 where the operator files message/deploy/pull_request kinds"
+          },
+          "request_channel": {
+            "type": "integer",
+            "description": "The request book's channel id \u2014 required to file/anchor; the uuid alone is not enough"
+          },
+          "index_url": {
+            "type": "string",
+            "description": "The index that serves the request book"
+          }
+        },
+        "required": [
+          "address",
+          "principal_book",
+          "request_book",
+          "request_channel",
+          "index_url"
+        ]
+      },
+      "deployment": {
+        "type": "object",
+        "description": "The deployment's network coordinates. The chain (rpc) is the recovery root: endpoints may move (see the endpoint cutover runbook); rpc + rpcs are what an operator falls back to.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deployment name (e.g. example-archive)"
+          },
+          "genesis": {
+            "type": "string",
+            "description": "The chain's genesis hash (0x\u2026) \u2014 pins which chain this identity lives on"
+          },
+          "rpc": {
+            "type": "string",
+            "description": "Primary chain RPC endpoint (wss://\u2026)"
+          },
+          "rpcs": {
+            "type": "array",
+            "description": "Backup RPC endpoints \u2014 propagated with every custodian-config update so an operator can fail over",
+            "items": {
+              "type": "string"
+            }
+          },
+          "media": {
+            "type": "string",
+            "description": "The media gateway endpoint"
+          },
+          "content_index": {
+            "type": "string",
+            "description": "The index that serves the operator's content/app books (MAY equal custodian.index_url)"
+          }
+        },
+        "required": [
+          "name",
+          "genesis",
+          "rpc",
+          "media",
+          "content_index"
+        ]
+      },
+      "applications": {
+        "type": "array",
+        "description": "DEPRECATED \u2014 renamed to `projects` and DROPPED from new leaves in Phase 4. Kept as an OPTIONAL declared property only so pre-migration `/whoami.yobj` leaves (append-only history) still validate; the custodian re-projects to `projects` on the next role edit. Read `projects`, never this.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "app_id": {
+              "type": "string",
+              "description": "The application's canonical id"
+            },
+            "roles": {
+              "type": "array",
+              "description": "Declared roles on this app. Two planes: access roles are enforced by chain seats + key grants; workflow roles by the custodian's request loop.",
+              "items": {
+                "type": "string",
+                "x:enum": [
+                  "owner",
+                  "editor",
+                  "committer",
+                  "code-editor",
+                  "code-viewer",
+                  "reviewer",
+                  "deployer",
+                  "data-editor",
+                  "data-viewer"
+                ]
+              }
+            }
+          },
+          "required": [
+            "app_id",
+            "roles"
+          ]
+        }
+      },
+      "projects": {
+        "type": "array",
+        "description": "The projects this operator holds roles on \u2014 project_id + DECLARED roles only (composition expands at check time; book maps stay with the custodian). Mirrors the custodian's project_role policy records; the custodian re-projects this on every role edit. The canonical role surface; replaced the deprecated `applications`.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "description": "The project's canonical id"
+            },
+            "roles": {
+              "type": "array",
+              "description": "Declared roles on this project. Two planes: access roles are enforced by chain seats + key grants; workflow roles by the custodian's request loop.",
+              "items": {
+                "type": "string",
+                "x:enum": [
+                  "owner",
+                  "editor",
+                  "committer",
+                  "code-editor",
+                  "code-viewer",
+                  "reviewer",
+                  "deployer",
+                  "data-editor",
+                  "data-viewer"
+                ]
+              }
+            },
+            "namespace": {
+              "type": "string",
+              "pattern": "^/",
+              "description": "OPTIONAL. The namespace this project lives in, as an absolute path (e.g. /portkey): for a project that is a manifest in its parent namespace, that parent; for a project that is itself a namespace, its own path. Absent on entries written before namespaces; a reader treats absent as unknown, never as root."
+            }
+          },
+          "required": [
+            "project_id",
+            "roles"
+          ]
+        }
+      },
+      "updated_at": {
+        "type": "string",
+        "description": "ISO-8601 timestamp of the last re-projection (role edit, custodian-config propagation, rotation)"
+      },
+      "seated_at": {
+        "type": "string",
+        "description": "ISO-8601 timestamp of the operator's original seating (stable across re-projections)"
+      }
+    },
+    "required": [
+      "operator_address",
+      "enc_public_hex",
+      "principal_book",
+      "custodian",
+      "deployment",
+      "projects",
+      "updated_at"
+    ]
+  }
+}

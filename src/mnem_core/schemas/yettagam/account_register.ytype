@@ -1,0 +1,22 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "account_register",
+  "label": "Register Account",
+  "description": "A non-financial stateful item: state + cadence, no ledger (certificates, condition, inventory)",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/account/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  }
+}

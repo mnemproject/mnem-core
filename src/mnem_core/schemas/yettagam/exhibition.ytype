@@ -1,0 +1,83 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "exhibition",
+  "label": "Exhibition",
+  "description": "Type for exhibition content",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "description": {
+        "type": "string",
+        "description": "Description of the exhibition",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "textarea",
+          "order": 2,
+          "rows": 3,
+          "placeholder": "Describe this exhibition..."
+        }
+      },
+      "exhibition_id": {
+        "type": "string",
+        "description": "Unique identifier for the exhibition",
+        "x:pattern": "^[A-F0-9]{32}$",
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "text",
+          "order": 3,
+          "placeholder": "Enter exhibition ID",
+          "help": "32-character hexadecimal exhibition ID (e.g. 0123456789ABCDEF0123456789ABCDEF)"
+        }
+      },
+      "venue": {
+        "type": "object",
+        "description": "Venue information for the exhibition",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Venue name or label",
+            "x:ui": {
+              "group": "Basic Information",
+              "widget": "text",
+              "order": 4,
+              "placeholder": "Enter venue name",
+              "help": "The name or label of the venue"
+            }
+          },
+          "yobj": {
+            "type": "string",
+            "description": "VFS path to the venue yobj",
+            "x:ui": {
+              "group": "Basic Information",
+              "widget": "text",
+              "order": 5,
+              "placeholder": "/path/to/venue.yobj",
+              "help": "Virtual file system path to the venue object"
+            }
+          }
+        },
+        "x:ui": {
+          "group": "Basic Information",
+          "widget": "object",
+          "order": 4,
+          "help": "Venue information including name and optional yobj reference"
+        }
+      }
+    },
+    "required": [
+      "exhibition_id",
+      "venue"
+    ]
+  }
+}

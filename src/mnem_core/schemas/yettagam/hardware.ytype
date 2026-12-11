@@ -1,0 +1,89 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.0.0",
+  "$role": "type-definition",
+  "name": "hardware",
+  "label": "Hardware",
+  "description": "Abstract: any physical hardware unit identified by make/model/serial. A parent for storage devices, compute machines, key-custody devices, and peripherals.",
+  "kind": "abstract",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "make": {
+        "type": "string",
+        "description": "Manufacturer of the device",
+        "x:ui": {
+          "group": "Device",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "e.g. Western Digital",
+          "help": "Manufacturer of the device"
+        }
+      },
+      "model": {
+        "type": "string",
+        "description": "Model name / number",
+        "x:ui": {
+          "group": "Device",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "e.g. My Book 8TB",
+          "help": "Model name / number"
+        }
+      },
+      "serial_number": {
+        "type": "string",
+        "description": "Manufacturer serial number \u2014 the stable physical identity",
+        "x:ui": {
+          "group": "Device",
+          "widget": "text",
+          "order": 3,
+          "placeholder": "e.g. WD-XXXXXXXX",
+          "help": "Manufacturer serial number \u2014 the stable physical identity"
+        }
+      },
+      "connection_interface": {
+        "type": "string",
+        "description": "How the device connects",
+        "x:enum": [
+          "USB",
+          "Thunderbolt",
+          "SATA",
+          "SAS",
+          "NVMe",
+          "FireWire",
+          "eSATA",
+          "Network",
+          "Other"
+        ],
+        "x:ui": {
+          "group": "Device",
+          "widget": "select",
+          "order": 4,
+          "placeholder": "Select interface",
+          "help": "How the device connects"
+        }
+      },
+      "manufactured_year": {
+        "type": "number",
+        "description": "Year the device was manufactured",
+        "x:ui": {
+          "group": "Device",
+          "widget": "number",
+          "order": 5,
+          "placeholder": "e.g. 2022",
+          "help": "Year the device was manufactured"
+        }
+      }
+    },
+    "required": []
+  }
+}

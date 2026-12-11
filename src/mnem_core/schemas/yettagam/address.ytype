@@ -1,0 +1,133 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.3.0",
+  "$role": "type-definition",
+  "name": "address",
+  "label": "Address",
+  "description": "A public-key / address identifier the operator controls (e.g. an ss58 substrate address). The addresses/ inventory folder. Public identity only; secret material lives in a credential. controlled-by a principal (identity:controls); sealed_on a device; supersedes a prior key on rotation. 2.1.0 adds `actant`: in a directory, an address entry links to the actant record of the person it belongs to, and resolving the address follows that link to the actant's identity document. 2.2.0 (post-quantum): key_scheme admits ml-dsa-87 and sr25519+ml-dsa-87 (the same signature vocabulary as principal proof[].algo); optional bound_keys[] lists further public keys bound to the address, signing or key-establishment. 2.3.0 adds `person`: the lookup path of the person record (`/ytypes/person/`) this address belongs to, beside `actant`. A reader takes `person` when present, else `actant`; writers set both, naming the same person.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "address": {
+        "type": "string",
+        "description": "The address / public-key identifier (e.g. an ss58 string)"
+      },
+      "key_scheme": {
+        "type": "string",
+        "description": "Signature scheme of the keypair",
+        "x:enum": [
+          "sr25519",
+          "ed25519",
+          "secp256k1",
+          "ecdsa",
+          "rsa",
+          "ml-dsa-87",
+          "sr25519+ml-dsa-87",
+          "other"
+        ]
+      },
+      "key_class": {
+        "type": "string",
+        "description": "control = may authorize principal-level grants; operational = acts (signs) but cannot expand the principal",
+        "x:enum": [
+          "control",
+          "operational"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "description": "Lifecycle status of the key",
+        "x:enum": [
+          "active",
+          "revoked",
+          "superseded"
+        ]
+      },
+      "valid_from": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When this key became valid"
+      },
+      "address_format": {
+        "type": "string",
+        "description": "Encoding of the address identifier",
+        "x:enum": [
+          "ss58",
+          "0x",
+          "did",
+          "pgp",
+          "other"
+        ]
+      },
+      "valid_until": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When this key expires/expired"
+      },
+      "actant": {
+        "type": "string",
+        "description": "Lookup path of the actant record (`/ytypes/actant/` 2.0.0+) this address belongs to, in the same book. Resolve an address by following this link, then the actant's `identity` pointer. Optional: an address need not be in a directory."
+      },
+      "person": {
+        "type": "string",
+        "description": "Lookup path of the person record (`/ytypes/person/` 1.0.0+) this address belongs to, in the same book. Resolve an address by following this link, then the person's `identity` pointer. Optional: an address need not be in a directory. Writers set `actant` beside it, naming the same person; a reader takes `person`, and one that finds them naming different people resolves the address to no one."
+      },
+      "bound_keys": {
+        "type": "array",
+        "description": "Public keys bound to this address beside its own: the address stays the identity, these say which other keys may act for it (a signing key such as ml-dsa-87) or receive for it (a key-establishment key such as ml-kem-1024). Informational: the binding's authority is wherever bound_in points (e.g. a chain's key-binding storage), never this record alone. For key_scheme sr25519+ml-dsa-87, address is the sr25519 ss58 string and the ML-DSA-87 key is the bound_keys entry.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "scheme": {
+              "type": "string",
+              "description": "Key scheme (signing or key-establishment)",
+              "x:enum": [
+                "sr25519",
+                "ed25519",
+                "secp256k1",
+                "ecdsa",
+                "rsa",
+                "ml-dsa-87",
+                "sr25519+ml-dsa-87",
+                "x25519",
+                "ml-kem-1024",
+                "x25519+ml-kem-1024",
+                "other"
+              ]
+            },
+            "public_key": {
+              "type": "string",
+              "x:pattern": "^[a-f0-9]+$",
+              "description": "The bound public key, hex"
+            },
+            "bound_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When it was bound"
+            },
+            "bound_in": {
+              "type": "string",
+              "description": "Where the binding is authoritative, e.g. chain:<genesis> or a metarium:// URI"
+            }
+          },
+          "required": [
+            "scheme",
+            "public_key"
+          ]
+        }
+      }
+    },
+    "required": [
+      "address"
+    ]
+  }
+}

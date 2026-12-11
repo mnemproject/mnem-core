@@ -1,0 +1,747 @@
+{
+  "name": "yettagam-types",
+  "version": "6.16.0",
+  "description": "manifest of all yettagam type definitions",
+  "types": [
+    {
+      "name": "account",
+      "label": "Account",
+      "description": "Abstract: a node that lists its evidence (it is a list) and carries item state \u2014 a folder that is also an account",
+      "kind": "abstract",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/list/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/account/1.0.0/account.ytype",
+      "latest": "https://yettagam.net/ytypes/account/latest.ytype"
+    },
+    {
+      "name": "account_ledger",
+      "label": "Ledger Account",
+      "description": "A financial stateful item: a ledger with balance + reconciliation; entries are the evidence documents",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/account/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/account_ledger/1.0.0/account_ledger.ytype",
+      "latest": "https://yettagam.net/ytypes/account_ledger/latest.ytype"
+    },
+    {
+      "name": "account_register",
+      "label": "Register Account",
+      "description": "A non-financial stateful item: state + cadence, no ledger (certificates, condition, inventory)",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/account/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/account_register/1.0.0/account_register.ytype",
+      "latest": "https://yettagam.net/ytypes/account_register/latest.ytype"
+    },
+    {
+      "name": "actant",
+      "label": "Actant",
+      "description": "A person (or agent) in a directory, as a POINTER: its opaque handle and the content address of its sealed identity document (`/ytypes/identity/`), plus non-personal state. 2.0.0 moves every personal field of 1.0.0 (display_name, address and addresses, emails, profile fields) into the identity document, because a record's content may be stored where its readers differ from the identity's. Address entries (`/ytypes/address/` 2.1.0+, field `actant`) link to this record. A directory, never a permission: the chain seat decides what a key may do. 2.1.0 adds optional `namespace`: the path of the organizational unit the actant is placed in (e.g. `/org/eng`). Placement only; it confers no access.",
+      "kind": "concrete",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/actant/2.1.0/actant.ytype",
+      "latest": "https://yettagam.net/ytypes/actant/latest.ytype"
+    },
+    {
+      "name": "address",
+      "label": "Address",
+      "description": "A public-key / address identifier the operator controls (e.g. an ss58 substrate address). The addresses/ inventory folder. Public identity only; secret material lives in a credential. controlled-by a principal (identity:controls); sealed_on a device; supersedes a prior key on rotation. 2.1.0 adds `actant`: in a directory, an address entry links to the actant record of the person it belongs to, and resolving the address follows that link to the actant's identity document. 2.2.0 (post-quantum): key_scheme admits ml-dsa-87 and sr25519+ml-dsa-87 (the same signature vocabulary as principal proof[].algo); optional bound_keys[] lists further public keys bound to the address, signing or key-establishment. 2.3.0 adds `person`: the lookup path of the person record (`/ytypes/person/`) this address belongs to, beside `actant`. A reader takes `person` when present, else `actant`; writers set both, naming the same person.",
+      "kind": "concrete",
+      "version": "2.3.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/address/2.3.0/address.ytype",
+      "latest": "https://yettagam.net/ytypes/address/latest.ytype"
+    },
+    {
+      "name": "audio",
+      "label": "Audio",
+      "description": "Type for audio content",
+      "kind": "concrete",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/media/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/audio/2.1.0/audio.ytype",
+      "latest": "https://yettagam.net/ytypes/audio/latest.ytype"
+    },
+    {
+      "name": "base",
+      "label": "Base",
+      "description": "Base type from which all types can inherit",
+      "kind": "abstract",
+      "version": "4.2.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [],
+      "permalink": "https://yettagam.net/ytypes/base/4.2.0/base.ytype",
+      "latest": "https://yettagam.net/ytypes/base/latest.ytype"
+    },
+    {
+      "name": "commit",
+      "label": "Commit",
+      "description": "a content-versioning commit: a whole-book root transition recorded as a content-addressed changelog (document deltas, moved folder kuris, previous-commit link, global sequence, cumulative + delta sizes); optionally SIGNED (signer + signature over the canonical JSON without the signature field) and carrying the action-log's actions_count; optionally carrying the committer's git-style summary (title / body / refs \u2014 request-book uuids close the governance audit trail); optionally stamped with the channel commit policy it was built under ({granularity, checkpoint_n, write_model} \u2014 offline-auditable history rules); summary refs admit 'commit:<kuri>' (cross-book happens-after); 2.4.0 (post-quantum): optional signatures[] carries further signatures by scheme (e.g. ML-DSA-87) over the canonical JSON without signature and signatures; the sr25519 signature keeps its meaning and also covers signatures[]",
+      "kind": "concrete",
+      "version": "2.4.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/commit/2.4.0/commit.ytype",
+      "latest": "https://yettagam.net/ytypes/commit/latest.ytype"
+    },
+    {
+      "name": "conversation",
+      "label": "Conversation",
+      "description": "One window of a conversation between a person and an agent (or people): every message the person typed, verbatim, the responses and the actions they took, the decisions, plans and artifacts it produced, and typed graph[] edges to what it touched. Composed by the agent as the conversation happens; one record per window, chained by temporal:after. 1.1.0 adds optional measured token usage: for the window and for each exchange, by agent and model, with cost at save; and participants[].agent_kind (main | subagent).",
+      "kind": "concrete",
+      "version": "1.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/conversation/1.1.0/conversation.ytype",
+      "latest": "https://yettagam.net/ytypes/conversation/latest.ytype"
+    },
+    {
+      "name": "credential",
+      "label": "Credential",
+      "description": "A custody record for off-box non-ss58 secret material (never the secret itself).",
+      "kind": "concrete",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/credential/2.0.0/credential.ytype",
+      "latest": "https://yettagam.net/ytypes/credential/latest.ytype"
+    },
+    {
+      "name": "device",
+      "label": "Device",
+      "description": "A physical device the operator runs software on or seals keys on; one concrete type discriminated by device_kind (compute_host | key_custody | peripheral | other), inheriting hardware. A hard disk is storage(storage_kind=harddisk), not a device.",
+      "kind": "concrete",
+      "version": "3.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/hardware/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/device/3.1.0/device.ytype",
+      "latest": "https://yettagam.net/ytypes/device/latest.ytype"
+    },
+    {
+      "name": "document",
+      "label": "Document",
+      "description": "Type for text based content",
+      "kind": "concrete",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/media/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/document/2.0.0/document.ytype",
+      "latest": "https://yettagam.net/ytypes/document/latest.ytype"
+    },
+    {
+      "name": "entity",
+      "label": "Entity",
+      "description": "Abstract party node: a who the book's documents relate to",
+      "kind": "abstract",
+      "version": "3.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/entity/3.0.0/entity.ytype",
+      "latest": "https://yettagam.net/ytypes/entity/latest.ytype"
+    },
+    {
+      "name": "entity_individual",
+      "label": "Individual",
+      "description": "A real person that records refer to: someone shown in, named in or party to a record (a tenant, a team member, a person in a photo). Not an identity: a person who signs has a directory record (actant, with its identity, YIP-0034), and the entity links to that record with owl:sameAs. Kept minimal (names, aliases, first_evidence_path): never identified from a face or a voice, nothing biometric, no contact details.",
+      "kind": "concrete",
+      "version": "3.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/entity/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/entity_individual/3.1.0/entity_individual.ytype",
+      "latest": "https://yettagam.net/ytypes/entity_individual/latest.ytype"
+    },
+    {
+      "name": "entity_institution",
+      "label": "Institution",
+      "description": "An organisation that records refer to: a company, bank, agency, utility, school, club or any other body, whether it is a counterparty of a property or anything else a record is about.",
+      "kind": "concrete",
+      "version": "3.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/entity/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/entity_institution/3.1.0/entity_institution.ytype",
+      "latest": "https://yettagam.net/ytypes/entity_institution/latest.ytype"
+    },
+    {
+      "name": "event",
+      "label": "Event",
+      "description": "A real-world happening records refer to: an outing, a meeting, a ceremony, a performance. Its place is an edge (spatial:within a location), the people there are edges (rel:party), and the photos, videos and collections from it point at it with temporal:during. Not an announcement: a listing or publication of kind event advertises one, and an rsvp answers one.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/event/1.0.0/event.ytype",
+      "latest": "https://yettagam.net/ytypes/event/latest.ytype"
+    },
+    {
+      "name": "exhibition",
+      "label": "Exhibition",
+      "description": "Type for exhibition content",
+      "kind": "concrete",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/exhibition/2.0.0/exhibition.ytype",
+      "latest": "https://yettagam.net/ytypes/exhibition/latest.ytype"
+    },
+    {
+      "name": "follow",
+      "label": "Follow",
+      "description": "An audience FOLLOW edge \u2014 deposited by a follower into the creator's book through the generic ingress, so the relationship settles creator-side (naming \u00a73: discovery belongs to the venue, the relationship belongs to the creator). Cross-archive: the follower is one archive/principal, the record lands in another's book, so the shape must be shared. Keyed on the depositor \u2014 a re-follow supersedes in place, an unfollow flips `status`. `followed` is optional (implied by the book the edge lands in); `via` is the venue the follow came through.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/follow/1.0.0/follow.ytype",
+      "latest": "https://yettagam.net/ytypes/follow/latest.ytype"
+    },
+    {
+      "name": "hardware",
+      "label": "Hardware",
+      "description": "Abstract: any physical hardware unit identified by make/model/serial. A parent for storage devices, compute machines, key-custody devices, and peripherals.",
+      "kind": "abstract",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/hardware/2.0.0/hardware.ytype",
+      "latest": "https://yettagam.net/ytypes/hardware/latest.ytype"
+    },
+    {
+      "name": "ibase",
+      "label": "iBase",
+      "description": "Extends base to include a standard thumbnail image",
+      "kind": "abstract",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/ibase/2.0.0/ibase.ytype",
+      "latest": "https://yettagam.net/ytypes/ibase/latest.ytype"
+    },
+    {
+      "name": "identity",
+      "label": "Identity",
+      "description": "One person's identity in a directory: name, email, every address they sign with (with its status), projects and profile \u2014 the directory's whoami. Stored ONCE, as a SEALED document (only key-holders can read it), and pointed to by an actant record; every address entry links to that actant, so an update writes one new document and every address resolves to it. The only place a person's name, email or address list lives: the records that point here carry none of it, because a book's folder names are readable by anyone who can read its storage. 1.1.0: a person may be in a directory before they have any address (`addresses` may be empty: a custodian adds them, they join later), and optional `slug` gives the person a readable, URL-safe name, fixed once made. 1.2.0: each address entry may say which machine it belongs to (`machine`, the name of the machine record that lists it) or that it is the person's root address (`root: true`, which names no machine); the machine record's own address list stays the one source, and a writer checks the two never disagree.",
+      "kind": "concrete",
+      "version": "1.2.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/identity/1.2.0/identity.ytype",
+      "latest": "https://yettagam.net/ytypes/identity/latest.ytype"
+    },
+    {
+      "name": "image",
+      "label": "Image",
+      "description": "Type for image content",
+      "kind": "concrete",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/imedia/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/image/2.0.0/image.ytype",
+      "latest": "https://yettagam.net/ytypes/image/latest.ytype"
+    },
+    {
+      "name": "imedia",
+      "label": "iMedia",
+      "description": "Abstract media type points to a single source path add imports from ibase",
+      "kind": "abstract",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/ibase/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/imedia/2.0.0/imedia.ytype",
+      "latest": "https://yettagam.net/ytypes/imedia/latest.ytype"
+    },
+    {
+      "name": "ipfs_publication",
+      "label": "IPFS Publication",
+      "description": "A publication emitted to IPFS \u2014 the verifiable-bundle egress ledger (mnem's original book-local publication shape). One SUBTYPE of `publication`: it inherits the envelope (publisher / when / referent / terms / visibility / venues) and adds the egress facts \u2014 the book subtree published, the egress policy, the pinned CID, and the bundle root that lets anyone re-verify the bytes. IPFS is one way a publication is emitted, not a competing type; an RSS item or a signed on-chain anchor would be sibling subtypes.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/publication/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/ipfs_publication/1.0.0/ipfs_publication.ytype",
+      "latest": "https://yettagam.net/ytypes/ipfs_publication/latest.ytype"
+    },
+    {
+      "name": "license",
+      "label": "License",
+      "description": "One archived license text (standard/open or bespoke), referenced by hash",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/license/1.0.0/license.ytype",
+      "latest": "https://yettagam.net/ytypes/license/latest.ytype"
+    },
+    {
+      "name": "list",
+      "label": "List",
+      "description": "list of yobj",
+      "kind": "concrete",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/list/2.1.0/list.ytype",
+      "latest": "https://yettagam.net/ytypes/list/latest.ytype"
+    },
+    {
+      "name": "listing",
+      "label": "Listing",
+      "description": "The OFFER an archive places into venues to make a thing discoverable. `referent` points at WHAT is offered (a release / raw content / an event); `publisher` is who offers it; `terms` carry license/price; `venues[]` is where it is placed; `mode` mirrors the referent release's outcome mode for venue filtering; `status` tracks maturity. The cross-archive store unit: an archive lists a referent from its own books and another archive discovers, verifies, and acquires it. Graduated from mnem's book-local store card (content/appstore.py) \u2014 the app-store display fields (tagline / difficulty / cost / provocations / wiring) are generalized OUT and stay book-local on the operator's own product card; base.label + base.description carry the human title + summary a foreign catalog needs.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/listing/1.0.0/listing.ytype",
+      "latest": "https://yettagam.net/ytypes/listing/latest.ytype"
+    },
+    {
+      "name": "location",
+      "label": "Location",
+      "description": "A physical or logical PLACE: a real-world place records refer to (a city, a building, a park, a venue) or a place that holds things (a site, a room, a safe, a cloud region or zone). Distinct from storage (which holds content bytes): a location holds objects and people. Nestable via spatial:within (a room within a building within a city; a safe within a room within a site; a zone within a region). Where a device or storage vessel physically sits, where an event took place, where a thing is kept.",
+      "kind": "concrete",
+      "version": "1.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/location/1.1.0/location.ytype",
+      "latest": "https://yettagam.net/ytypes/location/latest.ytype"
+    },
+    {
+      "name": "media",
+      "label": "Media",
+      "description": "Abstract media type points to a single source path",
+      "kind": "abstract",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/media/2.0.0/media.ytype",
+      "latest": "https://yettagam.net/ytypes/media/latest.ytype"
+    },
+    {
+      "name": "milestone",
+      "label": "Milestone",
+      "description": "A named target state toward a north star, defined by a verifiable predicate; an instance, not a type-family. Marks progress, anchors completion, can unlock structure.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/milestone/1.0.0/milestone.ytype",
+      "latest": "https://yettagam.net/ytypes/milestone/latest.ytype"
+    },
+    {
+      "name": "network_observation",
+      "label": "Network Observation",
+      "description": "A point-in-time snapshot of a host's observed network connectivity (its live peers). The capability/actual side that pairs with network_policy's declared intent for reconciliation.",
+      "kind": "concrete",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/network_observation/2.0.0/network_observation.ytype",
+      "latest": "https://yettagam.net/ytypes/network_observation/latest.ytype"
+    },
+    {
+      "name": "network_policy",
+      "label": "Network Policy",
+      "description": "The intended network reachability of a host: a provider-tagged firewall/security-group policy (its rules) plus a summary of how the guarded services are exposed. The declared intent, to be reconciled against observed connectivity.",
+      "kind": "concrete",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/network_policy/2.0.0/network_policy.ytype",
+      "latest": "https://yettagam.net/ytypes/network_policy/latest.ytype"
+    },
+    {
+      "name": "north_star",
+      "label": "North Star",
+      "description": "The goal a book is run toward \u2014 the single intention everything in the book accretes toward; defining object of a project. Disposition (generative/custodial) is descriptive, not structural.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/north_star/1.0.0/north_star.ytype",
+      "latest": "https://yettagam.net/ytypes/north_star/latest.ytype"
+    },
+    {
+      "name": "person",
+      "label": "Person",
+      "description": "A person in a directory, as a POINTER: their opaque handle and the content address of their sealed identity document (`/ytypes/identity/`), plus non-personal state. The per-person pointer that `actant` 2.x carried (YIP-0034, YIP-0040), under its own name: in a directory an actant is one address (a machine), and a person has actants. It carries everything the `actant` 2.1.0 pointer does except `namespace`: nothing is stored on a person about where they sit. Address entries (`/ytypes/address/` 2.3.0+, field `person`) link to this record. A directory, never a permission: the chain seat decides what a key may do.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/person/1.0.0/person.ytype",
+      "latest": "https://yettagam.net/ytypes/person/latest.ytype"
+    },
+    {
+      "name": "platform_specific",
+      "label": "Platform Specific",
+      "description": "Base type for platform-specific URL archives (YouTube, Twitter, Instagram, etc.)",
+      "kind": "abstract",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/platform_specific/2.1.0/platform_specific.ytype",
+      "latest": "https://yettagam.net/ytypes/platform_specific/latest.ytype"
+    },
+    {
+      "name": "principal",
+      "label": "Principal",
+      "description": "A stable identity (person or org) that controls addresses + infrastructure; co-signed multi-key claim (proof[]), addresses referenced via identity:controls, optional X25519 enc_key. 3.3.0 (post-quantum): proof[].algo admits ml-dsa-87 and sr25519+ml-dsa-87 (a proof item may carry public_key and pq_signature); optional enc_keys[] lists encryption keys by scheme (e.g. x25519+ml-kem-1024).",
+      "kind": "concrete",
+      "version": "3.3.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/principal/3.3.0/principal.ytype",
+      "latest": "https://yettagam.net/ytypes/principal/latest.ytype"
+    },
+    {
+      "name": "public_profile",
+      "label": "Public profile",
+      "description": "The public face of a subject that holds an identity \u2014 display name, headline, statement, photo (a path to an image yObj), focus, works and links. Subject named by a graph edge, never a field.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/public_profile/1.0.0/public_profile.ytype",
+      "latest": "https://yettagam.net/ytypes/public_profile/latest.ytype"
+    },
+    {
+      "name": "publication",
+      "label": "Publication",
+      "description": "The general syndication unit \u2014 the temporal envelope an entity writes when it makes something public. Agnostic to WHAT it points at (a release, image, video, site, event, post, podcast episode \u2026): `referent` is a pointer, the publication is temporal metadata around it. `when` is the anchor the temporal feeds sort on \u2014 Calendar carries publications with when \u2265 now, Timeline with when \u2264 now, and a publication rolls from one to the other as time crosses `when` (no republish). A platform subscribes to `publication` (by referent yType / facet) and carries every emission uniformly. Generalized from mnem's book-local publication ledger; the specific emission mechanisms (IPFS egress, an RSS item, a signed on-chain anchor) are subtypes.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/publication/1.0.0/publication.ytype",
+      "latest": "https://yettagam.net/ytypes/publication/latest.ytype"
+    },
+    {
+      "name": "release",
+      "label": "Release",
+      "description": "A kuri-pinned, publisher-signed snapshot of a project at a version \u2014 the unit the distribution layer trades in: what one archive publishes and another installs / acquires / forks / deploys. `version` + `kuri` are the pinned, verifiable identity (re-hash the content, confirm it matches); `outcome` is mode (a closed x:enum) \u00d7 genre (open); `terms` carry license/price for acquire-mode media. Immutable once cut \u2014 a new version supersedes the prior release. Graduated from mnem's book-local release (content/release.py). Cross-book lineage rides base.graph edges (temporal:versionOf the project, identity:supersedes the prior release) rather than scalar link fields. 1.1.0 adds optional distribution fields: product, channel, released_at, artifacts[] (name, kuri, size, sha256, media_type, platform), source_revision, install_instructions, signature_scheme, expires_at, min_host_version, artifacts[].files_sha256, signed_fields.",
+      "kind": "concrete",
+      "version": "1.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/release/1.1.0/release.ytype",
+      "latest": "https://yettagam.net/ytypes/release/latest.ytype"
+    },
+    {
+      "name": "rights_grant",
+      "label": "Rights Grant",
+      "description": "A rights document: grantee's permitted uses of content under a license",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/rights_grant/1.0.0/rights_grant.ytype",
+      "latest": "https://yettagam.net/ytypes/rights_grant/latest.ytype"
+    },
+    {
+      "name": "rsvp",
+      "label": "RSVP",
+      "description": "An attendance edge \u2014 deposited by an attendee into the EVENT's book through the generic ingress (naming \u00a73). Cross-archive: the attendee is elsewhere, the record lands in the event host's book, so the shape must be shared. Keyed on (attendee, event): a re-rsvp supersedes (change your response). Pairs with an event listing/publication (`event` points at it; the temporal split of the syndication plane makes an rsvp on a future event roll into attendance provenance once it passes).",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/rsvp/1.0.0/rsvp.ytype",
+      "latest": "https://yettagam.net/ytypes/rsvp/latest.ytype"
+    },
+    {
+      "name": "service",
+      "label": "Service",
+      "description": "A running software component; the authoritative home of node-role identity.",
+      "kind": "concrete",
+      "version": "1.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/service/1.1.0/service.ytype",
+      "latest": "https://yettagam.net/ytypes/service/latest.ytype"
+    },
+    {
+      "name": "skill",
+      "label": "Skill",
+      "description": "A capability installed into a book \u2014 descriptor for a mirrored agent-skill bundle that turns the book's content into an artifact. role gives produce/constrain/verify composition; origin gates trust.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/skill/1.0.0/skill.ytype",
+      "latest": "https://yettagam.net/ytypes/skill/latest.ytype"
+    },
+    {
+      "name": "storage",
+      "label": "Storage",
+      "description": "Where content bytes live (cloud_object_store/harddisk/vault/tape); replaces storage_location + cloud_object_store.",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/storage/1.0.0/storage.ytype",
+      "latest": "https://yettagam.net/ytypes/storage/latest.ytype"
+    },
+    {
+      "name": "taxonomy",
+      "label": "Folder Taxonomy",
+      "description": "One immutable, additive-only version of a folder taxonomy",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/taxonomy/1.0.0/taxonomy.ytype",
+      "latest": "https://yettagam.net/ytypes/taxonomy/latest.ytype"
+    },
+    {
+      "name": "thing",
+      "label": "Thing",
+      "description": "A physical object records refer to: a boat, an artwork, a vehicle, a trophy. Where it is kept is an edge (spatial:within a location); a photo that shows it points at it with rel:depicts. Not a device or a storage vessel (those are infrastructure with their own types).",
+      "kind": "concrete",
+      "version": "1.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/thing/1.0.0/thing.ytype",
+      "latest": "https://yettagam.net/ytypes/thing/latest.ytype"
+    },
+    {
+      "name": "url",
+      "label": "URL",
+      "description": "Type for archiving web URLs with comprehensive metadata",
+      "kind": "concrete",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/url/2.1.0/url.ytype",
+      "latest": "https://yettagam.net/ytypes/url/latest.ytype"
+    },
+    {
+      "name": "venue",
+      "label": "Venue",
+      "description": "Type for venue content",
+      "kind": "concrete",
+      "version": "2.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/venue/2.0.0/venue.ytype",
+      "latest": "https://yettagam.net/ytypes/venue/latest.ytype"
+    },
+    {
+      "name": "video",
+      "label": "Video",
+      "description": "Type for video content",
+      "kind": "concrete",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/media/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/video/2.1.0/video.ytype",
+      "latest": "https://yettagam.net/ytypes/video/latest.ytype"
+    },
+    {
+      "name": "vr_device",
+      "label": "VR Device",
+      "description": "Type for VR device content",
+      "kind": "concrete",
+      "version": "3.0.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/hardware/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/vr_device/3.0.0/vr_device.ytype",
+      "latest": "https://yettagam.net/ytypes/vr_device/latest.ytype"
+    },
+    {
+      "name": "whoami",
+      "label": "Whoami",
+      "description": "The operator's self-serve operational identity leaf in their principal book \u2014 who they are (operator_address + enc_public_hex), which principal book / custodian / deployment they belong to, and the PROJECTS they hold roles on. v2.0.0 renames the old `applications[]` to `projects[]` (naming \u00a77/\u00a78): `projects` is required; `applications` is kept as a DEPRECATED optional so old leaves still read, but new leaves never write it. Breaking vs 1.0.0 (an applications-only whoami does not satisfy the 2.0.0 required set \u2014 re-emit it).",
+      "kind": "concrete",
+      "version": "2.2.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/base/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/whoami/2.2.0/whoami.ytype",
+      "latest": "https://yettagam.net/ytypes/whoami/latest.ytype"
+    },
+    {
+      "name": "x_tweet",
+      "label": "X Tweet",
+      "description": "X (Twitter) tweet archive with platform-specific metadata and downloaded media",
+      "kind": "concrete",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/platform_specific/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/x_tweet/2.1.0/x_tweet.ytype",
+      "latest": "https://yettagam.net/ytypes/x_tweet/latest.ytype"
+    },
+    {
+      "name": "youtube_video",
+      "label": "YouTube Video",
+      "description": "YouTube video archive with platform-specific metadata and downloaded media",
+      "kind": "concrete",
+      "version": "2.1.0",
+      "final": false,
+      "singleton": false,
+      "inherits_from": [
+        "/ytypes/platform_specific/"
+      ],
+      "permalink": "https://yettagam.net/ytypes/youtube_video/2.1.0/youtube_video.ytype",
+      "latest": "https://yettagam.net/ytypes/youtube_video/latest.ytype"
+    }
+  ]
+}

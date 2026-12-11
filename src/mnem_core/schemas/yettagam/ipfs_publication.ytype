@@ -1,0 +1,55 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "ipfs_publication",
+  "label": "IPFS Publication",
+  "description": "A publication emitted to IPFS \u2014 the verifiable-bundle egress ledger (mnem's original book-local publication shape). One SUBTYPE of `publication`: it inherits the envelope (publisher / when / referent / terms / visibility / venues) and adds the egress facts \u2014 the book subtree published, the egress policy, the pinned CID, and the bundle root that lets anyone re-verify the bytes. IPFS is one way a publication is emitted, not a competing type; an RSS item or a signed on-chain anchor would be sibling subtypes.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/publication/"
+  ],
+  "definition": {
+    "predicateGroups": {
+      "custody": [
+        "custody:storedOn"
+      ]
+    }
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "prefix": {
+        "type": "string",
+        "description": "The book subtree (path prefix) that was exported and published."
+      },
+      "policy": {
+        "type": "string",
+        "description": "Egress policy governing what left the book (EP-1 as-stored, EP-2 scrub-metadata, EP-3 live-stream).",
+        "x:enum": [
+          "EP-1",
+          "EP-2",
+          "EP-3"
+        ]
+      },
+      "cid": {
+        "type": "string",
+        "description": "The IPFS content id the bundle was pinned at."
+      },
+      "bundle_root": {
+        "type": "string",
+        "description": "blake3 root kuri of the verifiable bundle \u2014 re-hash the entries to confirm the publication end-to-end."
+      },
+      "entry_count": {
+        "type": "integer",
+        "description": "Number of entries in the published bundle."
+      }
+    },
+    "required": [
+      "cid",
+      "bundle_root"
+    ]
+  }
+}

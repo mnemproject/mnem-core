@@ -1,0 +1,266 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "2.1.0",
+  "$role": "type-definition",
+  "name": "platform_specific",
+  "label": "Platform Specific",
+  "description": "Base type for platform-specific URL archives (YouTube, Twitter, Instagram, etc.)",
+  "kind": "abstract",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {
+    "predicateGroups": {}
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "source_url": {
+        "type": "string",
+        "format": "uri",
+        "description": "Original URL that this platform-specific archive represents",
+        "x:ui": {
+          "group": "Source Information",
+          "widget": "text",
+          "order": 1,
+          "placeholder": "https://example.com",
+          "help": "The original URL that was archived"
+        }
+      },
+      "platform": {
+        "type": "string",
+        "description": "Platform identifier (youtube, twitter, instagram, reddit, etc.)",
+        "x:ui": {
+          "group": "Source Information",
+          "widget": "text",
+          "order": 2,
+          "placeholder": "youtube",
+          "help": "Platform identifier"
+        }
+      },
+      "platform_content_id": {
+        "type": "string",
+        "description": "Platform-specific content ID (e.g., YouTube video ID, Twitter tweet ID)",
+        "x:ui": {
+          "group": "Source Information",
+          "widget": "text",
+          "order": 3,
+          "placeholder": "dQw4w9WgXcQ",
+          "help": "Unique identifier for this content on the platform"
+        }
+      },
+      "archived_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "Timestamp when the platform content was archived",
+        "x:ui": {
+          "group": "Archive Information",
+          "widget": "datetime",
+          "order": 1,
+          "help": "When this platform content was archived"
+        }
+      },
+      "post_processing_required": {
+        "type": "boolean",
+        "description": "Whether this yobj requires post-processing",
+        "default": true,
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "checkbox",
+          "order": 1,
+          "readOnly": true,
+          "help": "Indicates if this platform-specific content requires post-processing"
+        }
+      },
+      "post_processing_type": {
+        "type": "string",
+        "description": "Type of post-processing required",
+        "default": "platform_archive",
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "text",
+          "order": 2,
+          "readOnly": true,
+          "help": "Type of post-processing (e.g., platform_archive, download_youtube_video)"
+        }
+      },
+      "post_processing_status": {
+        "type": "string",
+        "description": "Status of the post-processing",
+        "default": "pending",
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "select",
+          "order": 3,
+          "readOnly": true,
+          "placeholder": "Select status",
+          "help": "Current status: pending, success, or failed"
+        },
+        "x:enum": [
+          "pending",
+          "success",
+          "failed"
+        ]
+      },
+      "post_processing_retries": {
+        "type": "integer",
+        "description": "Number of times post-processing has been retried",
+        "default": 0,
+        "minimum": 0,
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "number",
+          "order": 4,
+          "readOnly": true,
+          "help": "Number of retry attempts"
+        }
+      },
+      "post_processing_results": {
+        "type": "object",
+        "description": "Results and artifacts from post-processing",
+        "additionalProperties": true,
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "json-editor",
+          "order": 5,
+          "readOnly": true,
+          "help": "Post-processing results (downloaded media paths, metadata, etc.)"
+        },
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Error message if post-processing failed"
+          },
+          "processed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when post-processing completed"
+          }
+        }
+      },
+      "post_processing_comments": {
+        "type": "string",
+        "description": "Human comments/notes about post-processing (e.g., why it failed, manual intervention notes)",
+        "x:ui": {
+          "group": "Post-Processing",
+          "widget": "textarea",
+          "order": 6,
+          "rows": 3,
+          "placeholder": "Add comments about post-processing...",
+          "help": "Notes about post-processing (can be added by human agent)"
+        }
+      },
+      "media_yobj_list": {
+        "type": "array",
+        "description": "List of media yobjs (videos, images, audio, etc.) associated with this platform content",
+        "x:ui": {
+          "group": "Media",
+          "widget": "array",
+          "order": 1,
+          "help": "Media objects extracted from this platform content"
+        },
+        "items": {
+          "type": "object",
+          "properties": {
+            "ytype": {
+              "type": "string",
+              "description": "Type of media yobj",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 1
+              }
+            },
+            "ytype_label": {
+              "type": "string",
+              "description": "Label of media yobj type",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 2
+              }
+            },
+            "yobj": {
+              "type": "string",
+              "description": "VFS path to media yobj",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 3
+              }
+            },
+            "yobj_label": {
+              "type": "string",
+              "description": "Label of media yobj",
+              "readOnly": true,
+              "x:ui": {
+                "widget": "text",
+                "order": 4
+              }
+            },
+            "size": {
+              "type": "integer",
+              "description": "Size of media file in bytes",
+              "minimum": 0,
+              "x:ui": {
+                "widget": "number",
+                "order": 5,
+                "help": "File size in bytes"
+              }
+            },
+            "quality": {
+              "type": "string",
+              "description": "Quality identifier (e.g., 'high', 'low', '1080p', '720p')",
+              "x:ui": {
+                "widget": "text",
+                "order": 6,
+                "placeholder": "high",
+                "help": "Quality level or resolution"
+              }
+            },
+            "format": {
+              "type": "string",
+              "description": "Media format (e.g., 'mp4', 'webm', 'jpg', 'png')",
+              "x:ui": {
+                "widget": "text",
+                "order": 7,
+                "placeholder": "mp4",
+                "help": "File format/extension"
+              }
+            }
+          },
+          "required": [
+            "ytype",
+            "yobj"
+          ]
+        }
+      },
+      "platform_metadata": {
+        "type": "object",
+        "description": "Additional platform-specific metadata (flexible JSON structure)",
+        "additionalProperties": true,
+        "x:ui": {
+          "group": "Platform Information",
+          "widget": "json-editor",
+          "order": 1,
+          "help": "Platform-specific metadata that doesn't have dedicated fields"
+        }
+      }
+    },
+    "required": [
+      "source_url",
+      "platform",
+      "platform_content_id",
+      "archived_at",
+      "post_processing_required",
+      "post_processing_type",
+      "post_processing_status",
+      "post_processing_retries",
+      "post_processing_results",
+      "post_processing_comments",
+      "media_yobj_list"
+    ]
+  }
+}

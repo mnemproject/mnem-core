@@ -1,0 +1,294 @@
+{
+  "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
+  "$version": "1.0.0",
+  "$role": "type-definition",
+  "name": "person",
+  "label": "Person",
+  "description": "A person in a directory, as a POINTER: their opaque handle and the content address of their sealed identity document (`/ytypes/identity/`), plus non-personal state. The per-person pointer that `actant` 2.x carried (YIP-0034, YIP-0040), under its own name: in a directory an actant is one address (a machine), and a person has actants. It carries everything the `actant` 2.1.0 pointer does except `namespace`: nothing is stored on a person about where they sit. Address entries (`/ytypes/address/` 2.3.0+, field `person`) link to this record. A directory, never a permission: the chain seat decides what a key may do.",
+  "kind": "concrete",
+  "final": false,
+  "singleton": false,
+  "inherits_from": [
+    "/ytypes/base/"
+  ],
+  "definition": {},
+  "schema": {
+    "type": "object",
+    "properties": {
+      "handle": {
+        "type": "string",
+        "description": "The person's opaque handle \u2014 the name of this record in the directory. Carries nothing personal.",
+        "x:ui": {
+          "group": "Identity",
+          "widget": "text",
+          "order": 1
+        }
+      },
+      "identity": {
+        "type": "object",
+        "description": "The person's CURRENT identity document (`/ytypes/identity/`), sealed, by content address. Updating a person writes a new document and re-points this field; every address entry that links to this person resolves to the new one.",
+        "properties": {
+          "kuri": {
+            "type": "string",
+            "description": "Content address of the sealed identity document."
+          },
+          "ytype": {
+            "type": "string",
+            "description": "The document's type, `/ytypes/identity/`.",
+            "const": "/ytypes/identity/"
+          },
+          "ytype_version": {
+            "type": "string",
+            "description": "The identity type version the document was written against."
+          },
+          "sealed": {
+            "type": "boolean",
+            "description": "Whether the document is sealed. True for a directory of people."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document this points to was written."
+          }
+        },
+        "required": [
+          "kuri",
+          "ytype"
+        ],
+        "x:ui": {
+          "group": "Identity",
+          "widget": "text",
+          "order": 2
+        }
+      },
+      "status": {
+        "type": "string",
+        "description": "Whether this pointer is current. A hint, not an enforced enum, so another site's values stay valid. The person's own status (active, suspended, revoked) lives in the sealed identity document.",
+        "x:enum": [
+          "active",
+          "retired"
+        ],
+        "x:ui": {
+          "group": "Identity",
+          "widget": "select",
+          "order": 17
+        }
+      },
+      "processing_environments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "description": "the project whose books are this environment"
+            },
+            "codebook": {
+              "type": "object",
+              "properties": {
+                "uuid": {
+                  "type": "string",
+                  "description": "the book's uuid"
+                },
+                "channel": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "uuid",
+                "channel"
+              ],
+              "description": "PAIR form: the project's code book \u2014 where its rules (CONCIERGE.md, else PROCESSING.md) and the environment's own .memory/ live"
+            },
+            "databook": {
+              "type": "object",
+              "properties": {
+                "uuid": {
+                  "type": "string",
+                  "description": "the book's uuid"
+                },
+                "channel": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "uuid",
+                "channel"
+              ],
+              "description": "PAIR form: the project's data book \u2014 where outputs are written"
+            },
+            "instructions_path": {
+              "type": "string",
+              "description": "PAIR form: lookup path of the processing instructions inside the codebook (unset or /PROCESSING.md: /CONCIERGE.md, else /PROCESSING.md)"
+            },
+            "book": {
+              "type": "object",
+              "properties": {
+                "uuid": {
+                  "type": "string",
+                  "description": "the book's uuid"
+                },
+                "channel": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "uuid",
+                "channel"
+              ],
+              "description": "FOLDER form: the team book that holds the project's folder \u2014 where outputs are written"
+            },
+            "folder": {
+              "type": "string",
+              "pattern": "^(?:/[^/.\\s\\\\\\x00-\\x1f\\x7f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff][^/\\s\\\\\\x00-\\x1f\\x7f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]*)+(?![\\s\\S])",
+              "description": "FOLDER form: the project's folder in `book` \u2014 an absolute path, no empty, `.`, `..` or dot segment; the rules are <folder>/CONCIERGE.md"
+            },
+            "label": {
+              "type": "string",
+              "description": "a short name for the project, shown in the concierge's footer (default: project_id)"
+            },
+            "aliases": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "short names a subject tag `[alias]` or a `work on <alias>` line may use"
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "the person's roles on the project (the whoami vocabulary) \u2014 attribution, not permission"
+            },
+            "default": {
+              "type": "boolean",
+              "description": "the environment used when a mail names none"
+            }
+          },
+          "required": [
+            "project_id"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "codebook",
+                "databook"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "book"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "folder"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "book",
+                "folder"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "codebook"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "databook"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "instructions_path"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "description": "The projects this person acts in, one item each. May be empty. An environment is either the PAIR form (a project's codebook + databook) or the FOLDER form (a project as a folder in a team book: `book` + `folder`) \u2014 exactly one of the two.",
+        "x:ui": {
+          "group": "Environments",
+          "widget": "list",
+          "order": 20
+        }
+      },
+      "genesis": {
+        "type": "string",
+        "description": "The genesis hash of the chain this person's directory lives on, `0x` + 64 lowercase hex.",
+        "pattern": "^0x[0-9a-f]{64}$",
+        "x:ui": {
+          "group": "Chain",
+          "widget": "text",
+          "order": 18
+        }
+      },
+      "deployment": {
+        "type": "string",
+        "description": "The name of the Metarium deployment, e.g. `mummai`. A human name for `genesis`; `genesis` is the identity.",
+        "x:ui": {
+          "group": "Chain",
+          "widget": "text",
+          "order": 19
+        }
+      },
+      "rpc": {
+        "type": "string",
+        "description": "A websocket RPC endpoint for the chain, as a convenience for a reader that has none configured.",
+        "x:ui": {
+          "group": "Chain",
+          "widget": "text",
+          "order": 22
+        }
+      },
+      "registered_at": {
+        "type": "string",
+        "description": "When this person was registered, ISO 8601.",
+        "format": "date-time",
+        "x:ui": {
+          "group": "Provenance",
+          "widget": "text",
+          "order": 23
+        }
+      },
+      "registered_by": {
+        "type": "string",
+        "description": "The ss58 address that registered this person.",
+        "x:ui": {
+          "group": "Provenance",
+          "widget": "text",
+          "order": 24
+        }
+      },
+      "source": {
+        "type": "string",
+        "description": "How the registration came about: `join` (the person asked), `backfill` (added from an existing record) or `manual`. A hint, not an enforced enum.",
+        "x:enum": [
+          "join",
+          "backfill",
+          "manual"
+        ],
+        "x:ui": {
+          "group": "Provenance",
+          "widget": "select",
+          "order": 25
+        }
+      }
+    },
+    "required": [
+      "handle",
+      "identity"
+    ]
+  }
+}
