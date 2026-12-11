@@ -6,6 +6,14 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.17.1 — 2026-12-11
+
+- The first public release's code, re-versioned so every consumer pins the wheel published on GitHub.
+  No change in behaviour from 0.17.0.
+- Note on 0.17.0: two different 0.17.0 wheels exist. The mnem Archivist pinned one built before the
+  public-release preparation (sha256 `b2fa3d78…`); the public release carries another (`be8633ed…`). They
+  differ only in docstrings, the README and tests. Pin 0.17.1 instead of either.
+
 ## 0.17.0 — 2026-12-11
 
 - Actants PR C: requests (the request record and its kinds for actants).
