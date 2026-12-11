@@ -6,6 +6,12 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.18.0 — 2026-12-11
+
+- `release_book.file_build_many`: one release record holding several artifacts (a build's download zip AND its
+  updater payload), pinned by the kuri of `snapshot_manifest` and attested by one push. `file_build` is now
+  `file_build_many` with one file, byte for byte. (Auto-update build plan, P1.)
+
 ## 0.17.1 — 2026-12-11
 
 - The first public release's code, re-versioned so every consumer pins the wheel published on GitHub.

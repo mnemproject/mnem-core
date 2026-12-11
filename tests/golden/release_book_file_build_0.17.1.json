@@ -1,0 +1,432 @@
+{
+ "custom_media_platform": {
+  "kwargs": {
+   "media_type": "application/octet-stream",
+   "platform": "macos-arm64"
+  },
+  "result": {
+   "artifact": {
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "media_type": "application/octet-stream",
+    "name": "reading-room-0.4.0.zip",
+    "platform": "macos-arm64",
+    "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "size": 90
+   },
+   "leaf_kuri": "blake3://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+   "record": {
+    "artifacts": [
+     {
+      "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "media_type": "application/octet-stream",
+      "name": "reading-room-0.4.0.zip",
+      "platform": "macos-arm64",
+      "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "size": 90
+     }
+    ],
+    "channel": "nightly",
+    "description": "reading-room 0.4.0, built on the nightly channel",
+    "graph": [],
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "label": "reading-room nightly 0.4.0",
+    "name": "0.4.0",
+    "product": "reading-room",
+    "released_at": "2026-12-11T03:30:00Z",
+    "signed_fields": [
+     "product",
+     "channel",
+     "version",
+     "released_at",
+     "kuri",
+     "artifacts",
+     "source_revision",
+     "install_instructions",
+     "publisher",
+     "signature_scheme",
+     "expires_at",
+     "min_host_version"
+    ],
+    "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+    "version": "0.4.0",
+    "ytype": "/ytypes/release/",
+    "ytype_label": "Release"
+   }
+  },
+  "staged": [
+   {
+    "derivative_bytes": 90,
+    "derivative_kuris": [
+     "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66"
+    ],
+    "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+    "record": {
+     "artifacts": [
+      {
+       "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "media_type": "application/octet-stream",
+       "name": "reading-room-0.4.0.zip",
+       "platform": "macos-arm64",
+       "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "size": 90
+      }
+     ],
+     "channel": "nightly",
+     "description": "reading-room 0.4.0, built on the nightly channel",
+     "graph": [],
+     "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+     "label": "reading-room nightly 0.4.0",
+     "name": "0.4.0",
+     "product": "reading-room",
+     "released_at": "2026-12-11T03:30:00Z",
+     "signed_fields": [
+      "product",
+      "channel",
+      "version",
+      "released_at",
+      "kuri",
+      "artifacts",
+      "source_revision",
+      "install_instructions",
+      "publisher",
+      "signature_scheme",
+      "expires_at",
+      "min_host_version"
+     ],
+     "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+     "version": "0.4.0",
+     "ytype": "/ytypes/release/",
+     "ytype_label": "Release"
+    },
+    "recorded_at": "2026-12-11T03:30:00Z"
+   }
+  ]
+ },
+ "none_media_platform": {
+  "kwargs": {
+   "media_type": null,
+   "platform": null
+  },
+  "result": {
+   "artifact": {
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "name": "reading-room-0.4.0.zip",
+    "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "size": 90
+   },
+   "leaf_kuri": "blake3://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+   "record": {
+    "artifacts": [
+     {
+      "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "name": "reading-room-0.4.0.zip",
+      "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "size": 90
+     }
+    ],
+    "channel": "nightly",
+    "description": "reading-room 0.4.0, built on the nightly channel",
+    "graph": [],
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "label": "reading-room nightly 0.4.0",
+    "name": "0.4.0",
+    "product": "reading-room",
+    "released_at": "2026-12-11T03:30:00Z",
+    "signed_fields": [
+     "product",
+     "channel",
+     "version",
+     "released_at",
+     "kuri",
+     "artifacts",
+     "source_revision",
+     "install_instructions",
+     "publisher",
+     "signature_scheme",
+     "expires_at",
+     "min_host_version"
+    ],
+    "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+    "version": "0.4.0",
+    "ytype": "/ytypes/release/",
+    "ytype_label": "Release"
+   }
+  },
+  "staged": [
+   {
+    "derivative_bytes": 90,
+    "derivative_kuris": [
+     "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66"
+    ],
+    "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+    "record": {
+     "artifacts": [
+      {
+       "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "name": "reading-room-0.4.0.zip",
+       "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "size": 90
+      }
+     ],
+     "channel": "nightly",
+     "description": "reading-room 0.4.0, built on the nightly channel",
+     "graph": [],
+     "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+     "label": "reading-room nightly 0.4.0",
+     "name": "0.4.0",
+     "product": "reading-room",
+     "released_at": "2026-12-11T03:30:00Z",
+     "signed_fields": [
+      "product",
+      "channel",
+      "version",
+      "released_at",
+      "kuri",
+      "artifacts",
+      "source_revision",
+      "install_instructions",
+      "publisher",
+      "signature_scheme",
+      "expires_at",
+      "min_host_version"
+     ],
+     "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+     "version": "0.4.0",
+     "ytype": "/ytypes/release/",
+     "ytype_label": "Release"
+    },
+    "recorded_at": "2026-12-11T03:30:00Z"
+   }
+  ]
+ },
+ "plain": {
+  "kwargs": {},
+  "result": {
+   "artifact": {
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "media_type": "application/zip",
+    "name": "reading-room-0.4.0.zip",
+    "platform": "any",
+    "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "size": 90
+   },
+   "leaf_kuri": "blake3://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+   "record": {
+    "artifacts": [
+     {
+      "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "media_type": "application/zip",
+      "name": "reading-room-0.4.0.zip",
+      "platform": "any",
+      "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "size": 90
+     }
+    ],
+    "channel": "nightly",
+    "description": "reading-room 0.4.0, built on the nightly channel",
+    "graph": [],
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "label": "reading-room nightly 0.4.0",
+    "name": "0.4.0",
+    "product": "reading-room",
+    "released_at": "2026-12-11T03:30:00Z",
+    "signed_fields": [
+     "product",
+     "channel",
+     "version",
+     "released_at",
+     "kuri",
+     "artifacts",
+     "source_revision",
+     "install_instructions",
+     "publisher",
+     "signature_scheme",
+     "expires_at",
+     "min_host_version"
+    ],
+    "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+    "version": "0.4.0",
+    "ytype": "/ytypes/release/",
+    "ytype_label": "Release"
+   }
+  },
+  "staged": [
+   {
+    "derivative_bytes": 90,
+    "derivative_kuris": [
+     "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66"
+    ],
+    "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+    "record": {
+     "artifacts": [
+      {
+       "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "media_type": "application/zip",
+       "name": "reading-room-0.4.0.zip",
+       "platform": "any",
+       "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "size": 90
+      }
+     ],
+     "channel": "nightly",
+     "description": "reading-room 0.4.0, built on the nightly channel",
+     "graph": [],
+     "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+     "label": "reading-room nightly 0.4.0",
+     "name": "0.4.0",
+     "product": "reading-room",
+     "released_at": "2026-12-11T03:30:00Z",
+     "signed_fields": [
+      "product",
+      "channel",
+      "version",
+      "released_at",
+      "kuri",
+      "artifacts",
+      "source_revision",
+      "install_instructions",
+      "publisher",
+      "signature_scheme",
+      "expires_at",
+      "min_host_version"
+     ],
+     "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+     "version": "0.4.0",
+     "ytype": "/ytypes/release/",
+     "ytype_label": "Release"
+    },
+    "recorded_at": "2026-12-11T03:30:00Z"
+   }
+  ]
+ },
+ "signed_all_fields": {
+  "kwargs": {
+   "expires_at": "2027-01-10T03:30:00Z",
+   "files_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "min_host_version": "4",
+   "notes": "n",
+   "publisher": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+   "recorded_at": "2026-12-11T03:31:00Z",
+   "signature_scheme": "ed25519",
+   "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "result": {
+   "artifact": {
+    "files_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "media_type": "application/zip",
+    "name": "reading-room-0.4.0.zip",
+    "platform": "any",
+    "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "size": 90
+   },
+   "leaf_kuri": "blake3://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+   "record": {
+    "artifacts": [
+     {
+      "files_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "media_type": "application/zip",
+      "name": "reading-room-0.4.0.zip",
+      "platform": "any",
+      "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+      "size": 90
+     }
+    ],
+    "channel": "nightly",
+    "description": "reading-room 0.4.0, built on the nightly channel",
+    "expires_at": "2027-01-10T03:30:00Z",
+    "graph": [],
+    "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+    "label": "reading-room nightly 0.4.0",
+    "min_host_version": "4",
+    "name": "0.4.0",
+    "notes": "n",
+    "product": "reading-room",
+    "publisher": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "released_at": "2026-12-11T03:30:00Z",
+    "signature": "abababababababababababababababababababababababababababababababab",
+    "signature_scheme": "ed25519",
+    "signed_fields": [
+     "product",
+     "channel",
+     "version",
+     "released_at",
+     "kuri",
+     "artifacts",
+     "source_revision",
+     "install_instructions",
+     "publisher",
+     "signature_scheme",
+     "expires_at",
+     "min_host_version"
+    ],
+    "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+    "version": "0.4.0",
+    "ytype": "/ytypes/release/",
+    "ytype_label": "Release"
+   }
+  },
+  "staged": [
+   {
+    "derivative_bytes": 90,
+    "derivative_kuris": [
+     "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66"
+    ],
+    "path": "/reading-room/nightly/2026-12/11/0.4.0.yobj",
+    "record": {
+     "artifacts": [
+      {
+       "files_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "media_type": "application/zip",
+       "name": "reading-room-0.4.0.zip",
+       "platform": "any",
+       "sha256": "7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+       "size": 90
+      }
+     ],
+     "channel": "nightly",
+     "description": "reading-room 0.4.0, built on the nightly channel",
+     "expires_at": "2027-01-10T03:30:00Z",
+     "graph": [],
+     "kuri": "blake3://7b53fb00ee193da720314a2c5f952c9e32f10d7fb0f9a07b7f2c77b733a6cd66",
+     "label": "reading-room nightly 0.4.0",
+     "min_host_version": "4",
+     "name": "0.4.0",
+     "notes": "n",
+     "product": "reading-room",
+     "publisher": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+     "released_at": "2026-12-11T03:30:00Z",
+     "signature": "abababababababababababababababababababababababababababababababab",
+     "signature_scheme": "ed25519",
+     "signed_fields": [
+      "product",
+      "channel",
+      "version",
+      "released_at",
+      "kuri",
+      "artifacts",
+      "source_revision",
+      "install_instructions",
+      "publisher",
+      "signature_scheme",
+      "expires_at",
+      "min_host_version"
+     ],
+     "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "uuid": "ecce6aea-72db-514e-b7d2-a4de59fc3b35",
+     "version": "0.4.0",
+     "ytype": "/ytypes/release/",
+     "ytype_label": "Release"
+    },
+    "recorded_at": "2026-12-11T03:31:00Z"
+   }
+  ]
+ }
+}

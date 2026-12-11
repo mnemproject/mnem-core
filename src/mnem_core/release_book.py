@@ -408,26 +408,87 @@ def file_build(wt: Any, data: bytes, *, name: str, product: str, channel: str, v
     artifact; everything in `fields` (`expires_at`, `min_host_version`, `source_revision`, …) goes to
     :func:`build_record`.
 
-    Returns `{"path", "record", "artifact", "leaf_kuri"}`. Nothing is on chain until the caller pushes."""
+    Returns `{"path", "record", "artifact", "leaf_kuri"}`. Nothing is on chain until the caller pushes. One file is
+    :func:`file_build_many` with one entry, byte for byte."""
+    out = file_build_many(wt, [{"name": name, "data": data, "media_type": media_type, "platform": platform,
+                                "files_sha256": files_sha256}],
+                          product=product, channel=channel, version=version, released_at=released_at,
+                          recorded_at=recorded_at, sign=sign, publisher=publisher,
+                          signature_scheme=signature_scheme, **fields)
+    return {"path": out["path"], "record": out["record"], "artifact": out["artifacts"][0],
+            "leaf_kuri": out["leaf_kuri"]}
+
+
+#: The file a release of several artifacts pins as its `kuri`: canonical JSON of each artifact's name, kuri, size
+#: and sha256, in the record's order. Held in the book like the artifacts and attested by the same push.
+SNAPSHOT_SCHEMA = "mnem-release-snapshot/v1"
+
+
+def snapshot_manifest(artifacts: Iterable[dict]) -> bytes:
+    """The bytes a release of several artifacts pins (:data:`SNAPSHOT_SCHEMA`). Deterministic: the same artifacts
+    in the same order give the same bytes, so a re-filed build pins the same snapshot."""
+    items = [{"name": a["name"], "kuri": a["kuri"], "size": a["size"], "sha256": a["sha256"]} for a in artifacts]
+    return json.dumps({"schema": SNAPSHOT_SCHEMA, "artifacts": items}, sort_keys=True,
+                      separators=(",", ":")).encode("utf-8")
+
+
+def file_build_many(wt: Any, files: Iterable[dict], *, product: str, channel: str, version: str,
+                    released_at: str, recorded_at: Optional[str] = None,
+                    sign: Optional[Callable[[bytes], str]] = None, publisher: Optional[str] = None,
+                    signature_scheme: Optional[str] = None, **fields: Any) -> dict:
+    """Hold several files in the book and stage ONE release record listing them all, ready for ONE push: e.g. a
+    build's download zip AND its updater payload. Each entry of `files` is `{"name", "data"}` plus optional
+    `media_type` (default `application/zip`), `platform` (default `any`) and `files_sha256`; `artifacts[]` keeps
+    that order, so the first file is the one a download link means.
+
+    With one file the record's `kuri` is that file's (as :func:`file_build` always did). With several, it is the kuri
+    of :func:`snapshot_manifest`, held in the book beside them; the push attests every file and the manifest with
+    the record. Everything is checked before a byte is written: the path, every name (and no name twice), every
+    `files_sha256`, and the record's fields.
+
+    Returns `{"path", "record", "artifacts", "snapshot_kuri", "leaf_kuri"}` (`snapshot_kuri` is None for one file)."""
     if sign is not None and (not publisher or not signature_scheme):
         raise ReleaseBookError("a signed release names its publisher and signature_scheme")
+    files = [dict(f) for f in files]
+    if not files:
+        raise ReleaseBookError("a build release holds at least one artifact")
     path = release_path(product, channel, version, released_at)   # refused before a byte is written
-    artifact(name=name, kuri="blake3://check", files_sha256=files_sha256)   # the name and manifest hash too
+    names = []
+    for f in files:
+        if not isinstance(f.get("data"), (bytes, bytearray)):
+            raise ReleaseBookError(f"artifact {f.get('name')!r} has no bytes")
+        artifact(name=f.get("name"), kuri="blake3://check", files_sha256=f.get("files_sha256"))   # name, hash
+        names.append(f["name"])
+    if len(set(names)) != len(names):
+        raise ReleaseBookError(f"a release names each artifact once: {names}")
     build_record(product=product, channel=channel, version=version, released_at=released_at,   # and the fields
-                 artifacts=[artifact(name=name, kuri="blake3://check")], publisher=publisher,
+                 artifacts=[artifact(name=n, kuri="blake3://check") for n in names],
+                 kuri="blake3://check" if len(files) > 1 else None, publisher=publisher,
                  signature_scheme=signature_scheme, **fields)
+    arts, held = [], []
     with wt.staged_writes() as book:
-        kuri = book.archiver.archive(data, book.channel_id, key=wt.key, public=True)
-    art = artifact(name=name, kuri=kuri, data=data, media_type=media_type, platform=platform,
-                   files_sha256=files_sha256)
+        for f in files:
+            data = bytes(f["data"])
+            kuri = book.archiver.archive(data, book.channel_id, key=wt.key, public=True)
+            arts.append(artifact(name=f["name"], kuri=kuri, data=data,      # a key given (even None) is kept as
+                                 media_type=f["media_type"] if "media_type" in f else "application/zip",
+                                 platform=f["platform"] if "platform" in f else "any",   # file_build passed it
+                                 files_sha256=f.get("files_sha256")))
+            held.append((kuri, len(data)))
+        snapshot = None
+        if len(arts) > 1:
+            manifest = snapshot_manifest(arts)
+            snapshot = book.archiver.archive(manifest, book.channel_id, key=wt.key, public=True)
+            held.append((snapshot, len(manifest)))
     record = build_record(product=product, channel=channel, version=version, released_at=released_at,
-                          artifacts=[art], publisher=publisher, signature_scheme=signature_scheme, **fields)
+                          artifacts=arts, kuri=snapshot, publisher=publisher, signature_scheme=signature_scheme,
+                          **fields)
     if sign is not None:
         record["signature"] = sign(signing_payload(record))
     leaf = wt.stage_record(path, json.dumps(record, sort_keys=True).encode("utf-8"),
                            recorded_at=recorded_at or record["released_at"],
-                           derivative_kuris=[kuri], derivative_bytes=len(data))
-    return {"path": path, "record": record, "artifact": art, "leaf_kuri": leaf}
+                           derivative_kuris=[k for k, _ in held], derivative_bytes=sum(n for _, n in held))
+    return {"path": path, "record": record, "artifacts": arts, "snapshot_kuri": snapshot, "leaf_kuri": leaf}
 
 
 # ---- reading: latest by index query --------------------------------------------------------------------------
