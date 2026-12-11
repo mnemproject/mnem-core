@@ -246,11 +246,14 @@ def check_license_policy(files: list, *, product: str, policy: str) -> None:
 def version_json_for(*, product: str, version: str, git_sha: str, data_schema: int,
                      released_at: Optional[str] = None, notes=(), requires: Optional[Mapping] = None) -> dict:
     """The `VERSION.json` body for a code-book release — `code_release.build_version` over the code-book
-    product set. `released_at` defaults to MIDNIGHT UTC OF THE VERSION'S DATE, so it is a function of the
+    product set. For a dated version `released_at` defaults to MIDNIGHT UTC OF THE VERSION'S DATE, so it is a function of the
     version alone: a re-run on another day writes the same bytes, and the idempotent re-push stays a no-op
     (a wall-clock default would re-mint VERSION.json and re-push every time)."""
     if released_at is None:
-        day, _n = cr.parse_version(version)
+        day = cr.version_date(version)
+        if day is None:
+            raise cr.ReleaseError(f"{version} is M.N.P, which names no date: pass released_at (the ledger freezes it, "
+                                  f"so a re-push writes the same bytes)")
         released_at = f"{day.isoformat()}T00:00:00Z"
     return cr.build_version(product=product, version=version, git_sha=git_sha, released_at=released_at,
                             data_schema=data_schema, notes=notes, requires=requires, products=RELEASE_PRODUCTS)
@@ -421,8 +424,9 @@ def push_tree(tree_dir: str, *, product: str, version: str, git_sha: str, data_s
     file the release zip's kuri as an ARIKURI on that channel. Idempotent end to end.
 
     `version`, `git_sha`, `data_schema`, `released_at`, `notes`, `requires`
-                    the VERSION.json fields (:func:`version_json_for`; `released_at` defaults to the version's
-                    own date so the bytes are stable across re-runs). `git_sha` is the commit the tree was
+                    the VERSION.json fields (:func:`version_json_for`; for a dated version `released_at`
+                    defaults to its own date so the bytes are stable across re-runs; an M.N.P must pass it).
+                    `git_sha` is the commit the tree was
                     built from — for mnem-chain, the Metarium commit of the release pin
     `signer`        the actant of the code channel (the custodian's in-process Keypair) — passed to kilai's
                     commit/push and to `chain.add_arikuri`, never to the environment

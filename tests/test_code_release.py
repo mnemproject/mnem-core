@@ -48,6 +48,50 @@ def test_a_malformed_version_is_refused(bad):
         cr.parse_version(bad)
 
 
+# ---- M.N.P (0.19.0, auto-update plan P5): one scheme, ordered above every dated version -----------------------
+
+def test_semver_parses_and_orders_as_integers_above_every_dated_version():
+    assert cr.parse_version("0.10.0") > cr.parse_version("0.9.0") > cr.parse_version("0.1.12")
+    assert cr.parse_version("0.0.1") > cr.parse_version("2099.12.31-999")
+    assert cr.parse_version("2026.11.03-10") > cr.parse_version("2026.11.03-9")     # dated still parses
+    assert cr.is_newer("0.19.0", "2026.12.05-1") and not cr.is_newer("2026.12.05-1", "0.1.0")
+    assert cr.is_semver("1.2.3") and not cr.is_semver("2026.11.03-1")
+
+
+@pytest.mark.parametrize("bad", ["01.2.3", "1.02.3", "1.2", "1.2.3.4", "v1.2.3", "1.2.3\n", "1.2.3 ", "-1.2.3"])
+def test_a_malformed_semver_is_refused(bad):
+    with pytest.raises(cr.ReleaseError):
+        cr.parse_version(bad)
+
+
+@pytest.mark.parametrize("vs", [["0.1.0", "0.10.0", "0.9.9", "2026.11.03-1", "2026.11.03-10", "1.0.0", "0.0.1"]])
+def test_the_order_is_release_book_version_key_exactly(vs):
+    from mnem_core import release_book as rb
+    assert sorted(vs, key=cr.parse_version) == sorted(vs, key=rb.version_key)
+    for v in vs:
+        assert cr.parse_version(v) == rb.version_key(v)
+
+
+def test_version_date_is_the_dated_versions_day_and_none_for_semver():
+    assert cr.version_date("2026.11.03-2") == date(2026, 11, 3)
+    assert cr.version_date("0.19.0") is None
+    with pytest.raises(cr.ReleaseError):
+        cr.version_date("nope")
+
+
+def test_next_semver_is_minor_plus_one_over_the_highest():
+    assert cr.next_version(None, [], scheme="semver") == "0.1.0"
+    assert cr.next_version(None, ["0.9.0", "0.10.0", "2099.01.01-5", "latest"], scheme="semver") == "0.11.0"
+    assert cr.next_version(None, ["1.4.2"], scheme="semver") == "1.5.0"
+    with pytest.raises(cr.ReleaseError, match="scheme"):
+        cr.next_version(None, [], scheme="calver")
+
+
+def test_a_dated_version_is_refused_once_a_semver_exists():
+    with pytest.raises(cr.ReleaseError, match="never be the latest"):
+        cr.next_version(date(2026, 12, 11), ["0.1.0", "2026.12.11-1"])
+
+
 def test_next_version_is_one_more_than_the_days_highest():
     day = date(2026, 11, 3)
     assert cr.next_version(day, []) == "2026.11.03-1"

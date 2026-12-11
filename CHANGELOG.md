@@ -6,6 +6,17 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.19.0 — 2026-12-11
+
+- `code_release`: one version scheme, `M.N.P` (auto-update build plan, P5). `parse_version` accepts it and returns
+  the same sort key as `release_book.version_key`: `M.N.P` → `(2, M, N, P, 0)`, the earlier `YYYY.MM.DD-<n>` →
+  `(1, Y, M, D, n)`, so every dated version (still accepted) is older than every `M.N.P`. **The key's shape
+  changed** (it was `(date, n)`): a caller that unpacked it uses `version_date()` instead (`code_push` does).
+- `next_version(day, existing, scheme="semver")` gives MINOR + 1 over the highest `M.N.P`; the dated scheme is
+  refused once any `M.N.P` exists (a dated version would never be the latest). New: `is_semver`, `version_date`.
+- `code_push.version_json_for`: an `M.N.P` version names no date, so `released_at` must be passed.
+- The Reading Room updater's `parse_version` already orders versions this way; nothing to mirror there.
+
 ## 0.18.0 — 2026-12-11
 
 - `release_book.file_build_many`: one release record holding several artifacts (a build's download zip AND its

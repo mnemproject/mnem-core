@@ -86,19 +86,43 @@ class ReleaseError(ValueError):
     """A release, a manifest or a `latest.json` that must not be shipped or installed. The message says why."""
 
 
-# ---- the version: YYYY.MM.DD-<n>, compared as (date, n) ------------------------------------------------------
+# ---- the version: M.N.P (or the earlier YYYY.MM.DD-<n>), compared as a key, never as text ---------------------
+
+#: `M.N.P`, each part an integer with no leading zero: the one version scheme from 0.19.0 on (auto-update plan P5)
+_SEMVER_RE = re.compile(r"^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$")
+
 
 def parse_version(version: str) -> tuple:
-    """`(date, n)` for `YYYY.MM.DD-<n>`, or `ReleaseError`. Versions compare as this tuple, never as strings:
-    `2026.11.03-10` is newer than `2026.11.03-9`, which a string compare gets backwards."""
-    m = _VERSION_RE.fullmatch(version if isinstance(version, str) else "")
+    """The sort key of a release version, or `ReleaseError`. Versions compare as this key, never as strings.
+
+    - `M.N.P` → `(2, M, N, P, 0)`, each part an integer, so `0.10.0` is newer than `0.9.0`;
+    - the earlier `YYYY.MM.DD-<n>` → `(1, Y, M, D, n)` (a real date, n >= 1), so `2026.11.03-10` is newer than
+      `2026.11.03-9`, and EVERY dated version is older than every `M.N.P`, `0.0.1` included.
+
+    The same KEY as `release_book.version_key` (the tests pin them equal). The Reading Room updater's `parse_version`
+    uses other values but the same ORDER on every version both accept."""
+    v = version if isinstance(version, str) else ""
+    m = _SEMVER_RE.fullmatch(v)
+    if m:
+        return (2, int(m.group(1)), int(m.group(2)), int(m.group(3)), 0)
+    m = _VERSION_RE.fullmatch(v)
     if not m:
-        raise ReleaseError(f"a version is YYYY.MM.DD-<n> with n >= 1, got {version!r}")
+        raise ReleaseError(f"a version is M.N.P (or the earlier YYYY.MM.DD-<n> with n >= 1), got {version!r}")
     try:
-        day = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     except ValueError as e:
         raise ReleaseError(f"{version!r} names no real date") from e
-    return (day, int(m.group(4)))
+    return (1, int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+
+
+def is_semver(version: str) -> bool:
+    return isinstance(version, str) and _SEMVER_RE.fullmatch(version) is not None
+
+
+def version_date(version: str) -> Optional[date]:
+    """The date a dated version names; None for an `M.N.P` (which names none). `ReleaseError` for neither."""
+    key = parse_version(version)
+    return date(key[1], key[2], key[3]) if key[0] == 1 else None
 
 
 def format_version(day: date, n: int) -> str:
@@ -109,17 +133,34 @@ def format_version(day: date, n: int) -> str:
     return v
 
 
-def next_version(day: date, existing: Iterable[str]) -> str:
-    """One more than the highest `<n>` already used on `day` (in the bucket or a local ledger). Strings that
-    are not versions are ignored: a bucket also holds `latest.json` and link records."""
-    highest = 0
+def next_version(day: Optional[date], existing: Iterable[str], *, scheme: str = "dated") -> str:
+    """The next version after `existing` (the bucket's and the ledgers' versions; strings that are not versions
+    are ignored, since a bucket also holds `latest.json` and link records).
+
+    - `scheme="semver"`: MINOR + 1 over the highest `M.N.P` (`0.1.0` when there is none); dated versions are
+      older than any `M.N.P`, so they never raise it. `day` is not used.
+    - `scheme="dated"` (the earlier one): one more than the highest `<n>` already used on `day`. Refused once any
+      `M.N.P` exists: a dated version would sort BELOW it, so it could never become the latest."""
+    keys = []
     for v in existing:
         try:
-            d, n = parse_version(v)
+            keys.append(parse_version(v))
         except ReleaseError:
             continue
-        if d == day:
-            highest = max(highest, n)
+    if scheme == "semver":
+        semver = [k for k in keys if k[0] == 2]
+        if not semver:
+            return "0.1.0"
+        top = max(semver)
+        return f"{top[1]}.{top[2] + 1}.0"
+    if scheme != "dated":
+        raise ReleaseError(f"a version scheme is 'semver' or 'dated', got {scheme!r}")
+    if any(k[0] == 2 for k in keys):
+        raise ReleaseError("an M.N.P version exists, so a dated one would never be the latest: use scheme='semver'")
+    if not isinstance(day, date):
+        raise ReleaseError("a dated version needs its day")
+    highest = max((k[4] for k in keys if k[0] == 1 and (k[1], k[2], k[3]) == (day.year, day.month, day.day)),
+                  default=0)
     return format_version(day, highest + 1)
 
 
