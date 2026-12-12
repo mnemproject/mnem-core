@@ -290,8 +290,16 @@ CUSTODIAN = "custodian"
 #: person's own identity is the OPERATOR kind (the "root" of that plan: it travels with them). A record with no
 #: `kind` is an operator, so every vault written before this reads as before.
 MACHINE = "machine"
+#: A DISPOSABLE AGENT identity (2026-12-11): a scheduled task's or a cloud session's own wallet. Its seed is
+#: generated, written to that wallet and NEVER backed up: losing it is fine, the agent is re-minted. The backup
+#: gate lets it through with no ack, and that exemption comes ONLY from its own record: `kind: "agent"`,
+#: `disposable: true` and a `disposable_decision` naming who set it and when, all written at creation by
+#: `init_agent_identity`. There is no flag or environment variable for it, and no existing identity of another
+#: kind can be turned into one (`init_identity` and `write_identity` refuse). An agent does an operator's acts
+#: (it binds wherever an operator is needed); a person's or operator's identity keeps the gate unchanged.
+AGENT = "agent"
 ROOT = OPERATOR
-KINDS = (OPERATOR, CUSTODIAN, MACHINE)
+KINDS = (OPERATOR, CUSTODIAN, MACHINE, AGENT)
 
 _SECRET_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,255}")
 _GCP_PROJECT_RE = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
@@ -319,6 +327,39 @@ def identity_kind(identity_json: Optional[dict]) -> str:
 def is_machine(identity_json: Optional[dict]) -> bool:
     """True for a MACHINE identity. An unknown `kind` reads False here (it is refused loudly by `identity_kind`)."""
     return (identity_json or {}).get("kind") == MACHINE
+
+
+def is_disposable_agent(identity_json: Optional[dict]) -> bool:
+    """True only for a DISPOSABLE AGENT record: `kind == "agent"`, `disposable is True` (the boolean, not a truthy
+    string) and a `disposable_decision` naming who set it (`set_by`) and when (`set_at`). Anything short of all
+    three is not exempt from the backup gate: a hand edit that adds `disposable: true` alone opens nothing."""
+    ident = identity_json or {}
+    if ident.get("kind") != AGENT or ident.get("disposable") is not True:
+        return False
+    decision = ident.get("disposable_decision")
+    if not isinstance(decision, dict):
+        return False
+    return all(isinstance(decision.get(k), str) and decision[k].strip() for k in ("set_by", "set_at"))
+
+
+def acts_as(identity_json: Optional[dict], kind: str) -> bool:
+    """Can this identity serve an act that needs `kind`? Its own kind always can; an AGENT also serves every act
+    that needs an OPERATOR (it is a seat with its own key that does an operator's work). Nothing else widens."""
+    have = identity_kind(identity_json)
+    return have == kind or (kind == OPERATOR and have == AGENT)
+
+
+def kind_label(identity_json: Optional[dict]) -> str:
+    """The identity's kind, for a listing or a render: `operator`, `custodian`, `machine`, `agent (disposable)`,
+    or `agent` for an agent record that is NOT a complete disposable record (which the backup gate treats like
+    any other identity). An unknown kind reads `unknown kind <x>`, never a guess."""
+    try:
+        kind = identity_kind(identity_json)
+    except BadIdentityRecord:
+        return f"unknown kind {(identity_json or {}).get('kind')!r}"
+    if kind == AGENT:
+        return "agent (disposable)" if is_disposable_agent(identity_json) else "agent"
+    return kind
 
 
 def require_portable(identity_json: Optional[dict], what: str) -> None:
@@ -441,7 +482,7 @@ def init_custodian_identity(root: str, deployment: str, *, label: str, ss58: str
     for other in list_identities(root, deployment):
         rec0 = read_identity_safe(root, deployment, other) or {}
         if rec0.get("ss58") and _same_key(str(rec0["ss58"]), ss58) and _kind_safe(rec0) != CUSTODIAN:
-            raise VaultError(f"{other!r} is already {'a machine' if is_machine(rec0) else 'an operator'} identity for this address; a custodian is recorded "
+            raise VaultError(f"{other!r} is already {'a machine' if is_machine(rec0) else 'an agent' if _kind_safe(rec0) == AGENT else 'an operator'} identity for this address; a custodian is recorded "
                              f"as its own identity (retire or move {other!r} first)")
     name = init_identity(root, deployment, label=label, ss58=ss58, now=now)
     rec = read_identity(root, deployment, name) or {}
@@ -675,7 +716,69 @@ def init_identity(root: str, deployment: str, *, label: str, ss58: str,
       refuses and names the dir to rename or retire."""
     if kind is not None and kind not in (OPERATOR, MACHINE):
         raise VaultError(f"kind {kind!r}: init_identity records an operator or a machine identity (the custodian "
-                         f"has init_custodian_identity)")
+                         f"has init_custodian_identity, a disposable agent init_agent_identity)")
+    return _init_identity(root, deployment, label=label, ss58=ss58, enc_public_hex=enc_public_hex,
+                          profile=profile, status=status, now=now, kind=kind)
+
+
+def init_agent_identity(root: str, deployment: str, *, label: str, ss58: str, set_by: str,
+                        enc_public_hex: Optional[str] = None, profile: Optional[dict] = None,
+                        reason: Optional[str] = None, now: Optional[str] = None) -> str:
+    """Record a NEW DISPOSABLE AGENT identity (a scheduled task's or a cloud session's own wallet). Returns the dir
+    name, like `init_identity`.
+
+    The record carries `kind: "agent"`, `disposable: true` and the decision itself, `disposable_decision:
+    {set_by, set_at, reason?}`: who decided this seat's seed is never backed up, and when. That record is the ONLY
+    thing the backup gate reads to let an agent through with no ack.
+
+    The kind is fixed at creation, as for a machine: an EXISTING identity of any other kind (an operator above
+    all) is never turned into an agent here, and refuses, naming it. Re-running it for an existing agent keeps
+    the decision first recorded (the merge), so a later call cannot re-date or re-attribute it."""
+    if not isinstance(set_by, str) or not set_by.strip():
+        raise VaultError("a disposable agent records WHO set it (set_by): name the person, task or flow that "
+                         "decided this seat's seed is never backed up")
+    if not set_by.isprintable() or (reason is not None and (not isinstance(reason, str) or not reason.isprintable())):
+        raise VaultError("set_by and reason are one line of printable text each")
+    if now is not None and (not isinstance(now, str) or not now.strip() or not _looks_like_a_timestamp(now)):
+        raise VaultError("now is the decision's ISO-8601 time")
+    decision = {"set_by": set_by.strip(), "set_at": (now or _now_iso()).strip()}
+    if reason and reason.strip():
+        decision["reason"] = reason.strip()
+    _refuse_adoption(root, deployment, label=label, ss58=ss58)
+    return _init_identity(root, deployment, label=label, ss58=ss58, enc_public_hex=enc_public_hex,
+                          profile=profile, status=None, now=now, kind=AGENT, agent_decision=decision)
+
+
+def _refuse_adoption(root: str, deployment: str, *, label: str, ss58: str) -> None:
+    """An agent is a NEW wallet, never an existing seat re-labelled. Refuse when:
+
+    - the dir it would occupy exists and its record is not already a complete disposable agent: a dir with no
+      `identity.json`, an empty or unreadable one, or any other kind may hold a person's keys, keyring or books;
+    - ANY identity in the vault that is not a disposable agent holds the same public key, on any deployment and
+      under any ss58 prefix (`_same_key`): a person's key recorded a second time as an agent would get past the
+      backup gate."""
+    name = identity_dirname(label, ss58)
+    d = identity_dir(root, deployment, name)
+    if os.path.exists(d):
+        rec = read_identity(root, deployment, name)          # an unreadable record raises CorruptArtifact
+        if not is_disposable_agent(rec):
+            raise VaultError(f"{name!r} on {deployment!r} already exists and is not a disposable agent "
+                             f"({kind_label(rec) if rec else 'no identity record'}); its kind is fixed when it is "
+                             f"created, and an existing seat is never adopted as an agent")
+    for dep in list_deployments(root):
+        for other in list_identities(root, dep):
+            if dep == deployment and other == name:
+                continue
+            rec = read_identity_safe(root, dep, other) or {}
+            if rec.get("ss58") and _same_key(str(rec["ss58"]), str(ss58)) and not is_disposable_agent(rec):
+                raise VaultError(f"{dep}/{other} already holds this key as {kind_label(rec)}; an agent is its own "
+                                 f"new wallet, and a key that is not disposable is never recorded as one")
+
+
+def _init_identity(root: str, deployment: str, *, label: str, ss58: str, enc_public_hex: Optional[str],
+                   profile: Optional[dict], status: Optional[str], now: Optional[str], kind: Optional[str],
+                   agent_decision: Optional[dict] = None) -> str:
+    """The body of `init_identity` and `init_agent_identity` (see both)."""
     init_deployment(root, deployment)
     name = identity_dirname(label, ss58)
 
@@ -697,16 +800,29 @@ def init_identity(root: str, deployment: str, *, label: str, ss58: str,
                 f"it, move {other!r} aside deliberately; to replace it, retire it first "
                 f"(status='retired').")
 
+    if kind != AGENT and not os.path.exists(os.path.join(identity_dir(root, deployment, name), IDENTITY_NAME)):
+        # the reverse of `_refuse_adoption`: a NEW seat of any other kind for a key a disposable agent already
+        # holds, on any deployment and under any ss58 prefix, would give one key an exempt record and a gated one
+        for dep in list_deployments(root):
+            for other in list_identities(root, dep):
+                rec = read_identity_safe(root, dep, other) or {}
+                if rec.get("ss58") and is_disposable_agent(rec) and _same_key(str(rec["ss58"]), str(ss58)):
+                    raise VaultError(f"{dep}/{other} holds this key as a disposable agent, never backed up; it is "
+                                     f"not recorded again as {kind or OPERATOR} (mint a new key for that seat)")
+
     base = _mkdir(identity_dir(root, deployment, name))
     for sub in ("keys", "books", "projects", "state"):
         _mkdir(os.path.join(base, sub))
     ident = dict(_read_json(os.path.join(base, IDENTITY_NAME)) or {})   # MERGE — never rebuild
     had = identity_kind(ident) if ident else None
     if had is not None and kind is not None and kind != had:
-        raise VaultError(f"{name!r} on {deployment!r} is a {had} identity; its kind is fixed when it is created "
+        raise VaultError(f"{name!r} on {deployment!r} is recorded as {had}; its kind is fixed when it is created "
                          f"and cannot be changed to {kind!r}")
     if (kind or had) == MACHINE:
         ident["kind"] = MACHINE
+    if kind == AGENT and had is None:
+        # a NEW agent: the whole disposable record is written in the same write that creates it
+        ident.update(kind=AGENT, disposable=True, disposable_decision=dict(agent_decision or {}))
     ident["label"] = str(label)
     ident["ss58"] = str(ss58)
     if enc_public_hex is not None:
@@ -744,8 +860,14 @@ def write_deployment(root: str, deployment: str, data: dict) -> str:
 
 
 def read_identity(root: str, deployment: str, identity: str) -> Optional[dict]:
-    """`identity.json` — `{label, ss58, enc_public_hex, profile, status, backed_up[], …}`."""
-    return _read_json(os.path.join(identity_dir(root, deployment, identity), IDENTITY_NAME))
+    """`identity.json` — `{label, ss58, enc_public_hex, profile, status, backed_up[], …}`. A file that parses
+    but is not a JSON OBJECT (`[]`, `null`, `0`, `""`) is `CorruptArtifact`, not an empty record: read as `{}` it
+    would look like a brand-new identity and lose whatever kind the real record had."""
+    path = os.path.join(identity_dir(root, deployment, identity), IDENTITY_NAME)
+    rec = _read_json(path)
+    if rec is not None and not isinstance(rec, dict):
+        raise CorruptArtifact(path, ValueError(f"identity.json holds a {type(rec).__name__}, not an object"))
+    return rec
 
 
 def read_identity_safe(root: str, deployment: str, identity: str) -> Optional[dict]:
@@ -776,7 +898,24 @@ def write_identity(root: str, deployment: str, identity: str, data: dict) -> str
     if on_disk is not None and is_machine(on_disk) != is_machine(data):
         raise VaultError(f"{identity!r} on {deployment!r} is {'a machine' if is_machine(on_disk) else 'not a machine'} "
                          f"identity; that mark is fixed when it is created and is not rewritten")
+    if on_disk is None and _agent_mark(data) != _agent_mark({}):
+        raise VaultError(f"{identity!r} on {deployment!r}: an agent record is written only by init_agent_identity, "
+                         f"never through write_identity")
+    if on_disk is not None and _agent_mark(on_disk) != _agent_mark(data):
+        # the same for a DISPOSABLE AGENT: an operator's record cannot be rewritten into one (that would let it
+        # past the backup gate with no ack), and an agent's record cannot lose or change its decision
+        raise VaultError(f"{identity!r} on {deployment!r} is recorded as {kind_label(on_disk)}; "
+                         f"the agent kind and its disposable decision are fixed when it is created "
+                         f"(init_agent_identity) and are not rewritten")
     return _write_json(os.path.join(identity_dir(root, deployment, identity), IDENTITY_NAME), dict(data))
+
+
+def _agent_mark(identity_json: Optional[dict]) -> str:
+    """What `write_identity` holds fixed for an agent: its kind, `disposable` and the recorded decision."""
+    ident = identity_json or {}
+    # one JSON string, so `1` and `True` (equal in Python) stay different
+    return json.dumps([ident.get("kind") == AGENT, ident.get("disposable"), ident.get("disposable_decision")],
+                      sort_keys=True)
 
 
 JOIN_KEYS_FIELDS = ("sr25519_mnemonic", "sr25519_address", "enc_public_hex", "enc_private_hex", "profile")
@@ -1130,8 +1269,11 @@ def list_deployments(root: str) -> list:
     return _subdirs(deployments_dir(root))
 
 
-def list_identities(root: str, deployment: str, *, include_retired: bool = True, kind: Optional[str] = None) -> list:
-    """Identity dir names (`<label>--<addr8>`) under one deployment, sorted.
+def list_identities(root: str, deployment: str, *, include_retired: bool = True, kind: Optional[str] = None,
+                    with_kind: bool = False) -> list:
+    """Identity dir names (`<label>--<addr8>`) under one deployment, sorted. `with_kind=True` returns
+    `(name, kind_label)` pairs instead (`operator`, `custodian`, `machine`, `agent (disposable)`), for a listing
+    that must say what each seat is.
 
     Defaults to EVERYTHING — a listing is an inventory, and a retired identity that vanishes from the
     listing is a key nobody remembers to keep backed up. `include_retired=False` is what NARROWING uses
@@ -1140,10 +1282,14 @@ def list_identities(root: str, deployment: str, *, include_retired: bool = True,
     if kind is not None:
         # an unreadable record keeps its place under the OPERATOR kind (the default), so it stays visible to
         # narrowing and fails loudly at bind time, as `read_identity_safe` intends
-        names = [n for n in names if _kind_safe(read_identity_safe(root, deployment, n)) == kind]
-    if include_retired:
-        return names
-    return [n for n in names if is_active(read_identity_safe(root, deployment, n))]
+        # an AGENT is listed wherever an OPERATOR is asked for (`acts_as`): it does an operator's acts
+        names = [n for n in names if _kind_safe(read_identity_safe(root, deployment, n)) == kind
+                 or (kind == OPERATOR and _kind_safe(read_identity_safe(root, deployment, n)) == AGENT)]
+    if not include_retired:
+        names = [n for n in names if is_active(read_identity_safe(root, deployment, n))]
+    if with_kind:
+        return [(n, kind_label(read_identity_safe(root, deployment, n))) for n in names]
+    return names
 
 
 def _kind_safe(identity_json: Optional[dict]) -> str:
@@ -1438,7 +1584,7 @@ def choose(root: str, deployment: Optional[str] = None, identity: Optional[str] 
         identity = resolve_identity(root, deployment, identity)
 
     ident = read_identity(root, deployment, identity) or {}
-    if kind is not None and identity_kind(ident) != kind:
+    if kind is not None and not acts_as(ident, kind):
         have = identity_kind(ident)
         how = "the machine's active identity" if bound_by.startswith("active-file:") else "the identity named"
         hint = (f"custodian mode is on: switch back with `ops/identity.py use {deployment} <operator identity>`, or "
@@ -1529,9 +1675,17 @@ def require_backed_up(ctx: OperatorContext) -> dict:
     """Raise `NotBackedUp` unless the chosen identity has an ack covering the seed AND the enc key.
 
     Same semantics as `ops/join-request.py`'s gate — an sr25519 mnemonic and an X25519 private key are
-    UNRECOVERABLE, so the vault refuses to use an un-acked identity for a join. Returns the covering ack."""
+    UNRECOVERABLE, so the vault refuses to use an un-acked identity for a join. Returns the covering ack.
+
+    The ONE exception is a DISPOSABLE AGENT (`is_disposable_agent`: its own record, written at creation by
+    `init_agent_identity`), which passes with no ack; what it returns is `{disposable: True, kind: "agent",
+    decision: {set_by, set_at, …}}`. Every other identity is gated exactly as before, with the same refusal."""
     ident = ctx.identity_json or read_identity(ctx.root, ctx.deployment, ctx.identity) or {}
     require_portable(ident, "a machine identity is not used for a join")
+    if is_disposable_agent(ident):
+        # a DISPOSABLE AGENT has no backup by decision, and its record says who decided and when. What is
+        # returned in place of an ack is that decision; it is never written anywhere as an ack.
+        return {"disposable": True, "kind": AGENT, "decision": dict(ident["disposable_decision"])}
     for ack in ident.get("backed_up") or []:
         kinds = {str(k) for k in (ack.get("kinds") or ())}
         if set(REQUIRED_BACKUP_KINDS).issubset(kinds) and _ack_where(ack).strip():
@@ -1898,6 +2052,10 @@ def render_vault_md(root: str, *, now: Optional[str] = None) -> str:
                     backed = "**custodian record BROKEN — not shown; `ops/identity.py add-custodian` re-records it**"
             elif is_machine(ident):
                 backed = "machine identity — no backup, no recovery words; retired with this machine"
+            elif is_disposable_agent(ident):
+                d = ident.get("disposable_decision") or {}
+                backed = (f"disposable agent — never backed up, by decision of {d.get('set_by')} at "
+                          f"{d.get('set_at')}; if lost, the agent is re-minted")
             else:
                 backed = "backed up" if is_backed_up(ident) else "**NOT BACKED UP**"
             if stamp and stamp.get("principal_root"):
@@ -1912,6 +2070,7 @@ def render_vault_md(root: str, *, now: Optional[str] = None) -> str:
             if not is_active(ident):
                 status = f"**{status.upper()} — not bound by default**"
             out.append(f"- ss58 `{ident.get('ss58') or '?'}` · status {status}")
+            out.append(f"- kind: {kind_label(ident)}")
             out.append(f"- keys: {backed}")
             out.append(f"- {fresh}")
             projects = list_projects(root, dep, name)

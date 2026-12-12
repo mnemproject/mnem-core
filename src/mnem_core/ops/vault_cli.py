@@ -270,7 +270,7 @@ def bind(args, *, required: bool = True, seat: "str | None" = None, seat_source:
                    "there, so it cannot sign with the custodian's seed while naming an operator")
         if seat:
             ctx = _bind_seat(root, deployment, identity, seat, seat_source)
-            if ov.identity_kind(ctx.identity_json) != kind:
+            if not ov.acts_as(ctx.identity_json, kind):     # an agent serves an operator act
                 refuse(f"{seat_source} is {seat}'s, recorded as the {ov.identity_kind(ctx.identity_json)} — this act "
                        f"needs {'an operator' if kind == ov.OPERATOR else 'the custodian'}"
                        + (" (a machine identity acts only through the room that minted it)"
@@ -364,7 +364,7 @@ def env_from_context(ctx, base_env: dict) -> dict:
 
     OPERATORS ONLY: a custodian identity holds no seed on disk and its acts go through `custodian_env`, so a
     custodian context refuses here rather than produce an operator env with the custodian's endpoints."""
-    if ov.identity_kind(ctx.identity_json) != ov.OPERATOR:
+    if not ov.acts_as(ctx.identity_json, ov.OPERATOR):     # an operator, or an agent doing an operator's acts
         refuse(f"{ctx.identity} is the custodian; operator tooling does not run as it (custodian acts: "
                f"ops/as-custodian.py)")
     if base_env.get(CUSTODIAN_RUN_MARKER):

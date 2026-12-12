@@ -1042,7 +1042,11 @@ def main(argv=None) -> int:
         THE VAULT IS THE GATE when the identity is in it: `require_backed_up` must find an ack covering the
         seed AND the enc key before the packet leaves this machine. The workspace pending-marker still runs
         (unchanged); this is the same refusal expressed where the identity actually lives, so a workspace
-        wiped between mint and release cannot launder an un-acked identity through the gate."""
+        wiped between mint and release cannot launder an un-acked identity through the gate.
+
+        A DISPOSABLE AGENT passes with no ack: `require_backed_up` reads that from the identity's own record
+        (`init_agent_identity`), never from this command's arguments or the environment, and this flow cannot
+        mint one. Every other identity meets the same gate and the same refusal as before."""
         vctx = vault_bind(args, args.name or "")
         if vctx is not None:
             try:

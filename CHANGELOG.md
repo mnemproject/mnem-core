@@ -6,6 +6,29 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.20.0 — 2026-12-11
+
+- `operator_vault`: a DISPOSABLE AGENT identity kind. A scheduled task or cloud session is an agent with its own
+  wallet; its seed is generated, written there and never backed up (losing it is fine). `init_agent_identity(…,
+  set_by=…, reason=None)` records it: `identity.json` carries `kind: "agent"`, `disposable: true` and
+  `disposable_decision: {set_by, set_at, reason?}`. New: `AGENT`, `is_disposable_agent`, `acts_as`, `kind_label`.
+- The backup gate: `require_backed_up` (and so `ops/join-request.py`'s release path) lets a disposable agent
+  through with no ack and returns `{disposable, kind, decision}` in place of one. The exemption comes only from
+  the identity record (all three fields, written at creation); there is no CLI flag or environment variable for
+  it. Every other identity is gated as before, with the refusal message unchanged byte for byte.
+- No flip: the kind is fixed at creation. `init_agent_identity` refuses an existing dir unless it is already a
+  disposable agent (a missing, blank or unreadable `identity.json` included), and refuses a key that any identity
+  in the vault holds as another kind, on any deployment and under any ss58 prefix. `init_identity` never takes
+  `kind="agent"`, and `write_identity` never creates an agent record and refuses to add, drop or change the agent
+  kind, `disposable` or the decision. The reverse holds too: no new seat of another kind is recorded for a
+  key a disposable agent holds (any deployment, any prefix). `set_by` and `reason` are one printable line; `now` must be ISO-8601.
+- `read_identity`: an `identity.json` that parses but is not a JSON object is `CorruptArtifact`.
+- An agent does an operator's acts: `choose(kind="operator")`, `list_identities(kind="operator")` and
+  `vault_cli.bind`/`env_from_context` accept it (so two seats, an operator and an agent, are still ambiguous,
+  never a guess).
+- `list_identities(…, with_kind=True)` returns `(name, kind_label)` pairs; VAULT.md shows a `kind:` line per
+  identity and says a disposable agent's keys are never backed up, by whose decision and when.
+
 ## 0.19.0 — 2026-12-11
 
 - `code_release`: one version scheme, `M.N.P` (auto-update build plan, P5). `parse_version` accepts it and returns
