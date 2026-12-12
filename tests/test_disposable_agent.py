@@ -384,3 +384,96 @@ def test_only_an_operator_listing_includes_an_agent(root):
     assert ov.list_identities(root, DEP, kind=ov.MACHINE) == [m]
     assert ov.list_identities(root, DEP, kind=ov.CUSTODIAN) == []
     assert ov.list_identities(root, DEP, kind=ov.AGENT) == [a]
+
+
+# ---- 0.20.1: the vault-wide key scans skip a folder they cannot read -----------------------------------------
+
+def _junk_deployment(root):
+    os.makedirs(os.path.join(ov.deployments_dir(root), "a..b", "identities", "x--12345678"))
+
+
+def _corrupt_identity(root, dep="broken-archive"):
+    d = os.path.join(ov.deployments_dir(root), dep, "identities", "ghost--5grwvaef")
+    os.makedirs(d)
+    with open(os.path.join(d, ov.IDENTITY_NAME), "w", encoding="utf-8") as f:
+        f.write("{not json")
+
+
+@pytest.mark.parametrize("junk", [_junk_deployment, _corrupt_identity])
+def test_an_operator_reusing_its_key_on_a_second_archive_is_recorded_beside_an_unreadable_folder(root, junk):
+    a = ov.init_identity(root, "dep-a", label="sam", ss58=BOB)
+    junk(root)
+    b = ov.init_identity(root, "dep-b", label="sam", ss58=BOB)
+    assert ov.read_identity(root, "dep-b", b)["ss58"] == BOB
+    assert ov.read_identity(root, "dep-a", a)["ss58"] == BOB
+
+
+@pytest.mark.parametrize("junk", [_junk_deployment, _corrupt_identity])
+def test_an_agent_is_still_recorded_beside_an_unreadable_folder(root, junk):
+    junk(root)
+    assert ov.is_disposable_agent(ov.read_identity(root, DEP, _agent(root)))
+
+
+@pytest.mark.parametrize("junk", [_junk_deployment, _corrupt_identity])
+def test_a_readable_agent_still_refuses_the_reuse_beside_an_unreadable_folder(root, junk):
+    _agent(root)
+    junk(root)
+    with pytest.raises(ov.VaultError, match="holds this key as a disposable agent") as e:
+        ov.init_identity(root, "dep-b", label="sam", ss58=ALICE)
+    assert "unreadable vault folders skipped by this check" in str(e.value)
+    assert ov.list_identities(root, "dep-b") == []
+
+
+@pytest.mark.parametrize("junk", [_junk_deployment, _corrupt_identity])
+def test_a_readable_operator_still_refuses_an_agent_beside_an_unreadable_folder(root, junk):
+    ov.init_identity(root, "dep-a", label="sam", ss58=BOB)
+    junk(root)
+    with pytest.raises(ov.VaultError, match="already holds this key as operator"):
+        ov.init_agent_identity(root, DEP, label="bot", ss58=BOB, set_by="provisioner")
+
+
+def _unreadable(root, dep, name):
+    path = os.path.join(ov.identity_dir(root, dep, name), ov.IDENTITY_NAME)
+    os.chmod(path, 0)
+    return path
+
+
+needs_non_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                                    reason="root reads a mode-000 file")
+
+
+@needs_non_root
+def test_an_unreadable_operator_record_refuses_an_agent_for_its_key(root):
+    a = ov.init_identity(root, "dep-a", label="sam", ss58=BOB)
+    path = _unreadable(root, "dep-a", a)
+    try:
+        with pytest.raises(OSError):                                           # fails CLOSED: no agent for it
+            ov.init_agent_identity(root, DEP, label="bot", ss58=BOB, set_by="provisioner")
+    finally:
+        os.chmod(path, 0o600)
+    assert DEP not in ov.list_deployments(root) or ov.list_identities(root, DEP) == []
+
+
+@needs_non_root
+def test_an_unreadable_agent_record_refuses_another_seat_for_its_key(root):
+    a = _agent(root)
+    path = _unreadable(root, DEP, a)
+    try:
+        with pytest.raises(OSError):                                           # fails CLOSED: no gated twin
+            ov.init_identity(root, "dep-b", label="sam", ss58=ALICE)
+    finally:
+        os.chmod(path, 0o600)
+    assert ov.list_identities(root, "dep-b") == []
+    with pytest.raises(ov.VaultError, match="holds this key as a disposable agent"):   # and once readable, refuses
+        ov.init_identity(root, "dep-b", label="sam", ss58=ALICE)
+
+
+def test_a_corrupt_record_sorted_before_an_agent_in_its_deployment_hides_nothing(root):
+    a = _agent(root)                                                           # triage--5grwvaef
+    d = ov.identity_dir(root, DEP, "aaa--5fhnew46")
+    os.makedirs(d)
+    with open(os.path.join(d, ov.IDENTITY_NAME), "w", encoding="utf-8") as f:
+        f.write("{not json")
+    assert ov.list_identities(root, DEP) == ["aaa--5fhnew46", a]
+    with pytest.raises(ov.VaultError, match="holds this key as a disposable agent"):
+        ov.init_identity(root, "dep-b", label="sam", ss58=ALICE)

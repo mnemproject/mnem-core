@@ -6,6 +6,19 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.20.1 — 2026-12-12
+
+- Fix a 0.20.0 regression: the vault-wide key scans that 0.20.0 added (in `init_identity` and
+  `init_agent_identity`) aborted the WHOLE record on a folder with an unsafe NAME. For example,
+  `deployments/a..b/` raised `UnsafeName` from `list_identities`, so a person re-using their operator key on a
+  second archive was refused (0.18.0 recorded it). A corrupt `identity.json` did NOT abort them: 0.20.0 already
+  skipped it through `read_identity_safe`.
+- The scans now skip an unsafely named deployment or identity folder (it can never be bound, so it holds no seat)
+  and, as before, a corrupt `identity.json`. A genuine refusal still fires for every readable record, and its
+  text names the folders the check skipped.
+- An OS error reading a record (a mode-000 or root-owned `identity.json`) is NOT skipped. It propagates and the
+  record is refused, as in 0.20.0. That folder binds again once the fault clears, so these checks fail closed.
+
 ## 0.20.0 — 2026-12-11
 
 - `operator_vault`: a DISPOSABLE AGENT identity kind. A scheduled task or cloud session is an agent with its own

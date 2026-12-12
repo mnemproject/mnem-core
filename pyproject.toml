@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mnem-core"
-version = "0.20.0"   # keep equal to src/mnem_core/__init__.py (tests/test_smoke.py checks it)
+version = "0.20.1"   # keep equal to src/mnem_core/__init__.py (tests/test_smoke.py checks it)
 description = "mnem-core: the protocol library shared by the Archivist, the Reading Room and mnem cloud"
 readme = "README.md"
 license = "Apache-2.0"

@@ -749,6 +749,42 @@ def init_agent_identity(root: str, deployment: str, *, label: str, ss58: str, se
                           profile=profile, status=None, now=now, kind=AGENT, agent_decision=decision)
 
 
+def _vault_records(root: str) -> tuple:
+    """`(records, skipped)` for the vault-wide key scans: `records` is every READABLE identity record as
+    `(deployment, identity, record)`, and `skipped` names each folder that could not be read, with why.
+
+    Two kinds of folder are SKIPPED, as every listing tolerates them, so one bad folder blocks nothing else:
+    - a deployment or identity folder whose NAME is unsafe (`UnsafeName`, e.g. `deployments/a..b/`). It can never
+      be bound (`choose` checks the name), so it is no seat at all;
+    - an `identity.json` that is not readable JSON (`CorruptArtifact`), as 0.20.0 already skipped it through
+      `read_identity_safe`. It fails loudly at bind until someone repairs it.
+
+    NOT skipped: an OS error (`PermissionError` on a mode-000 or root-owned record, an I/O fault). That folder binds
+    again as soon as the fault clears, so skipping it would let a key past these checks. The error propagates and
+    the record is refused: these checks fail CLOSED."""
+    records, skipped = [], []
+    for dep in list_deployments(root):
+        try:
+            names = list_identities(root, dep)
+        except UnsafeName as e:
+            skipped.append(f"{dep} ({e})")
+            continue
+        for name in names:
+            try:
+                rec = read_identity(root, dep, name)
+            except (UnsafeName, CorruptArtifact) as e:
+                skipped.append(f"{dep}/{name} ({e})")
+                continue
+            if rec is not None:
+                records.append((dep, name, rec))
+    return records, skipped
+
+
+def _skipped_note(skipped: list) -> str:
+    """The tail a genuine refusal carries when the scan behind it skipped unreadable folders."""
+    return (" (unreadable vault folders skipped by this check: " + "; ".join(skipped) + ")") if skipped else ""
+
+
 def _refuse_adoption(root: str, deployment: str, *, label: str, ss58: str) -> None:
     """An agent is a NEW wallet, never an existing seat re-labelled. Refuse when:
 
@@ -765,14 +801,14 @@ def _refuse_adoption(root: str, deployment: str, *, label: str, ss58: str) -> No
             raise VaultError(f"{name!r} on {deployment!r} already exists and is not a disposable agent "
                              f"({kind_label(rec) if rec else 'no identity record'}); its kind is fixed when it is "
                              f"created, and an existing seat is never adopted as an agent")
-    for dep in list_deployments(root):
-        for other in list_identities(root, dep):
-            if dep == deployment and other == name:
-                continue
-            rec = read_identity_safe(root, dep, other) or {}
-            if rec.get("ss58") and _same_key(str(rec["ss58"]), str(ss58)) and not is_disposable_agent(rec):
-                raise VaultError(f"{dep}/{other} already holds this key as {kind_label(rec)}; an agent is its own "
-                                 f"new wallet, and a key that is not disposable is never recorded as one")
+    records, skipped = _vault_records(root)
+    for dep, other, rec in records:
+        if dep == deployment and other == name:
+            continue
+        if rec.get("ss58") and _same_key(str(rec["ss58"]), str(ss58)) and not is_disposable_agent(rec):
+            raise VaultError(f"{dep}/{other} already holds this key as {kind_label(rec)}; an agent is its own "
+                             f"new wallet, and a key that is not disposable is never recorded as one"
+                             + _skipped_note(skipped))
 
 
 def _init_identity(root: str, deployment: str, *, label: str, ss58: str, enc_public_hex: Optional[str],
@@ -803,12 +839,13 @@ def _init_identity(root: str, deployment: str, *, label: str, ss58: str, enc_pub
     if kind != AGENT and not os.path.exists(os.path.join(identity_dir(root, deployment, name), IDENTITY_NAME)):
         # the reverse of `_refuse_adoption`: a NEW seat of any other kind for a key a disposable agent already
         # holds, on any deployment and under any ss58 prefix, would give one key an exempt record and a gated one
-        for dep in list_deployments(root):
-            for other in list_identities(root, dep):
-                rec = read_identity_safe(root, dep, other) or {}
-                if rec.get("ss58") and is_disposable_agent(rec) and _same_key(str(rec["ss58"]), str(ss58)):
-                    raise VaultError(f"{dep}/{other} holds this key as a disposable agent, never backed up; it is "
-                                     f"not recorded again as {kind or OPERATOR} (mint a new key for that seat)")
+        # (an unsafely named folder or a corrupt record is skipped; an OS error refuses: see `_vault_records`)
+        records, skipped = _vault_records(root)
+        for dep, other, rec in records:
+            if rec.get("ss58") and is_disposable_agent(rec) and _same_key(str(rec["ss58"]), str(ss58)):
+                raise VaultError(f"{dep}/{other} holds this key as a disposable agent, never backed up; it is "
+                                 f"not recorded again as {kind or OPERATOR} (mint a new key for that seat)"
+                                 + _skipped_note(skipped))
 
     base = _mkdir(identity_dir(root, deployment, name))
     for sub in ("keys", "books", "projects", "state"):
