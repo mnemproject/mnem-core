@@ -6,6 +6,112 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## Unreleased
+
+- `machine` 1.4.0 and `machine_capacity` 1.0.0 (machine-agents design, step MC1). Both are BOOK-LOCAL types of the
+  directory book (`directory_machine.py`), so no YIP is involved: the `/ytypes/machine/` on yettagam.net is the fleet's
+  inventory machine, a different type. (1) `machine` gains ONE optional `good_at`, the machine's free-form description
+  in the person's own words, at most 280 characters (`DESCRIPTION_CHARS`). It is not called `description` because every
+  yObj envelope already has that key (the generated "<m>, a machine of <who>"). `description_refusal` / `check_description`
+  are the pure, BEST-EFFORT check that keeps specs out and says why (a guard rail: the person reads and approves the
+  exact text, which is the real check). It refuses a number with a unit (16 GB, 16G, 3 GHz, 8-core, 14-inch), a
+  spelled-out count of hardware (sixteen gigabytes, dual-core, two GPUs), RAM or memory next to a digit, an IPv4 or IPv6
+  address, a URL or e-mail, a host name (`.local`, `.lan`, `localhost`, `.com` ...), a serial, UUID, MAC or long hex,
+  mixed letter-digit or key-looking run, an OS or platform name (capitalised "Windows" only, so "big windows" is
+  prose), a chip, memory type, device or machine model (M4, Ryzen, RTX, i7, A100, MacBook, DDR5, NVMe, Pixel 8 ...).
+  The text must show exactly what it says: it must be in NFC (decomposed Korean or Vietnamese, the Kelvin and Ohm signs
+  and reordered accents are refused), no character may be one NFKC changes into something with a letter or digit
+  (ligatures, full-width and mathematical letters, Roman numerals, Kangxi radicals; Thai and Lao sara am, Armenian ew,
+  ordinals, micro, digit super and subscripts and full-width digits are allowed), Latin small capitals, IPA look-alikes,
+  click signs and the hyphen variants U+2010 to U+2012 are refused, no word may mix scripts (a word with Latin, Greek or Cyrillic letters may
+  also hold only Han, kana, Hangul, Thai, Khmer, Lao and Burmese letters, one Indic, Georgian or Ethiopic suffix after a
+  Latin word, or a short Arabic, Hebrew or one-letter Amharic prefix before one; a letter or digit of another script that draws like a Latin
+  one is refused next to a Latin letter), the micro sign, the modifier quotes (U+02B9, 02BA, 02CB,
+  02EE), primes, the horizontal bar, the tilde operator and a few more look-alikes are refused by name, U+02BC is accepted
+  only between Cyrillic letters and U+02BB only between Latin letters or before a vowel at a word start (pixel-identical to an opening quote: an inherent
+  limit, one bit per place), Thai and Lao sara am written in two pieces is refused, ™ ½ ¼ ¾ № Lao ໜ ໝ and squared emoji are accepted (a third copy of the text, with the characters NFKC changes
+  turned into spaces and breaks between ASCII and other scripts, runs the spec checks so they cannot glue onto a spec word), double spaces are refused, and any Unicode
+  format character (zero-width, bidi, soft hyphen, BOM, the tag block), filler, stray variation selector, control,
+  private-use or unassigned character is refused (an emoji of the embedded table that this Python does not know yet is
+  accepted: the table decides emoji). ZWNJ and ZWJ stay only where a language or a standard emoji sequence needs them:
+  Persian ZWNJ between joining Arabic-script letters, the Sinhala touching forms, the Tamil KA+SSA and SA+RA ligatures
+  and the old Malayalam chillu are accepted and do not count; Indic conjuncts after a virama and the standard emoji ZWJ
+  pairs (a table of the standard families, couples, professions, gendered people, flags and the like; a rare standard
+  sequence not in it is refused) are accepted and share one cap of 12 with U+FE0F, which is accepted only after a
+  base of the standard emoji variation sequences (embedded Unicode 17 list: the iPhone ⭐️ ⚡️ ⚽️ ☕️ ⌛️ included) or a
+  keycap base. A joiner that changes nothing (Arabic ZWJ, Tamil ZWNJ, Sinhala ZWNJ, a ZWNJ after
+  waw or alef, two faces joined) is refused. Flag emoji built from tag characters are refused. The word checks run on an
+  NFKD copy with accents dropped and runs of single characters joined ("16 G B"). Plain prose, other scripts and emoji
+  pass; "48 kHz audio", "60 fps games", "x264" and "ISO27001" are prose. RESIDUAL, honestly: this is a best-effort guard
+  rail because the person reads and approves the exact text. Can still pass: a spelled-out number outside the lists, a
+  hyphenated host name, a word written entirely in look-alike letters of one script (about 5 to 12 bits), the Persian
+  choice between the two forms of yeh and kaf in a word (about 20 to 30 bits, inherent), a choice among standard emoji
+  look-alike forms (a few bits), and the positions of counted joiners in an emoji run: about 50 to 60 bits in all, about
+  30 with the visible joiners uncounted; kana and Han look-alikes (ト and 卜, ー and 一) are accepted limits. Pixel-identical
+  channels were found by rendering and closed; the person's approval is the real check. Results depend on the Python's Unicode data (3.13 has Unicode 15.1) for NFC and
+  letter properties; the emoji tables are Unicode 17.
+  `build_machine(..., good_at=)` writes the
+  key only when given (a record without it is byte for byte a 1.3.0 record) and `_rebuilt` re-checks it, so
+  `file_machine_address` and `retire_machine` keep it; `merge_record_copies` shows NO description when the two copies of
+  a handle-owned machine disagree (finding `machine_description_differs`). (2) The registration bundle gains the same
+  one optional key `good_at` (`BUNDLE_OPTIONAL_KEYS`, `build_machine_bundle(..., good_at=)`); a bundle without it is
+  unchanged, so is its `bundle_sha256`; `read_machine_bundle` refuses a null, a spec-like or any other extra key. The
+  text is NOT in the signed message: its integrity is the digest of the filed bytes. The bundle still carries no OS,
+  model, CPU, memory or disk field (`spec` is what the room sends, `{}`). An older reader refuses a bundle that has the
+  key, so the archivist moves its pin before the room sends one. (3) `machine_capacity` is one record per machine
+  beside the machine record (`.../machines/<m>/capacity.yobj`, both paths for a handle-owned machine): the person's
+  typed `budget_5h_tokens` and `budget_week_tokens` (whole tokens, 1 to 10^12, the week at least the 5-hour budget),
+  `buffer_percent` (0 to 50), `set_by` (ss58 or handle) and `approved_at`. No default and no plan's number is in the
+  code. `build_machine_capacity`, `file_machine_capacity` (active machine only; a refile is the new approval) and
+  `read_machine_capacity` (fails closed: a hand-edited leaf, a leaf for another person or machine or with a `set_by` that is not the owner, two copies that disagree, or a machine that is not active read as no capacity); `set_by` must be the machine's owner (the person or the owning handle). The
+  archivist's golden row for `machine` moves to 1.4.0 and `machine_capacity` gets one when it takes this version. No
+  release number is chosen here.
+
+- `agent_identity` 1.2.0 (machine-agents design, step PT1): five OPTIONAL properties the custodian writes about a
+  commissioned agent, never the agent itself: `role` (`machine_agent`, `duet`), `purpose` (one sentence, at most 280
+  characters), `scope` (`{namespaces?, books?}`, a plan of where it may be seated, not a seat), `capabilities[]` and
+  `commissioned_by` (the person's handle). All five or none, so a 1.1.0 record is still a valid record and re-checks
+  unchanged. `capabilities` is a CLOSED list (`work_codebook`, `open_pr`, `post_report`, `message_agents`, `review_pr`,
+  `land_pr`, and Duet's `read_inbox`, `draft_assignment`, `draft_rule`); a role holds only its own; one identity never
+  holds both an author capability (`work_codebook`, `open_pr`) and a reviewer one (`review_pr`, `land_pr`). Display and
+  guidance only: the chain's seats stay the gate. `build_agent_identity` takes the five as optional keyword arguments
+  and `_rebuilt` re-checks them, so `file_agent_identity` files the commission as a re-file of the same leaf.
+  The archivist's golden row for `agent_identity` moves to 1.2.0 when it takes this version. No release number is
+  chosen here.
+- `drive_types`: `.cube` (colour LUT, plain text) joins the `sidecars` category, judged by its bytes like `.srt`. `.rtf` stays refused.
+
+## 0.22.0 — 2026-12-13
+
+- `request` 1.24.0: ONE closed-vocabulary change. `kind` gained `decline_machine_deposit` (the admit-this-address design,
+  `docs/design/admit-this-address.md` §4 in the archivist, step VA8): an active address of a machine invite's person
+  says that ONE deposit through the invite is not theirs, without closing the invite (a revoke is per invite, and would
+  also close the door for a machine that really is theirs). `target` is the invite id; params are exactly
+  `{invite_id, address[, reason]}`, `address` being the depositing address and never the requester's own.
+  This library only validates the shape. The archivist's delegability is a DENY-list
+  (`NON_DELEGABLE_KINDS` in `physical/policy.py`, with `REQUEST_KINDS` imported from here), so a pin move WITHOUT adding
+  `decline_machine_deposit` to that tuple would make the kind delegable automatically: the archivist MUST add it (with a
+  not-in-`x:enum` test) in the same PR that moves the pin. That is a gate on the archivist half. No property change. The golden digest of `REQUEST_LOCAL_TYPE`
+  and the kind count (51) change with it. Who may file it and whether that address deposited are the fulfilment's
+  checks. This is the version after 0.21.0, so the 0.21.0 wheel the archivist pins privately (built from `28a0d2ba`, before this change) is never published under the same number.
+
+## 0.21.0 — 2026-12-13
+
+Behaviour change (post-quantum plan F4): new grants are sealed v2 by default.
+
+- `keydelivery.deliver_key` now defaults to `hybrid=True`. When the requester has published a valid hybrid
+  `enc_keys[]` entry (scheme `x25519+ml-kem-1024`, X25519 half equal to their `enc_key`), the grant is sealed
+  with keywrap v2 and `schemes[recipient]` records `x25519+ml-kem-1024/v2`. A requester with no such key still
+  gets a v1 grant, as before. `hybrid=False` forces v1.
+- `keygrants.add_grant` is unchanged: it seals v2 exactly when given `hybrid_public`.
+- Unchanged and still v1: mail, correspondence, escrow and the inline join keyring. They move in Q1.3.
+- A reader opens a v2 leaf only if it is built from archivist code of 2026-12-06 or later (PRs #1199, #1205, #1206:
+  scheme-aware `unwrap_content_key`, `recipient_private`) AND holds the 96-byte hybrid private key (the words or the
+  seat's seed). Older readers cannot open v2 leaves; check every reader build before flipping a deployment. A v1
+  blob in a leaf recorded v2 (or the reverse) is refused.
+- `deliverable_hybrid_key` now accepts only an `enc_keys[]` entry whose `derivation` is `ENC_DERIVATION_MLKEM`,
+  returns None when `enc_keys` is not a list, and returns None (so the grant is v1) when more than one distinct key
+  matches the reader's X25519 half. The v1 fallback in `deliver_key` also covers a build without ML-KEM.
+
 ## 0.20.1 — 2026-12-12
 
 - Fix a 0.20.0 regression: the vault-wide key scans that 0.20.0 added (in `init_identity` and

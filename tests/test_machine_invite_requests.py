@@ -1,5 +1,6 @@
-"""The four machine-invite request kinds (docs/actants-and-invites-design.md §10 row C; request 1.23.0): each one's
-CLOSED params wall, checked where every request is built (`build_request`)."""
+"""The machine-invite request kinds (docs/actants-and-invites-design.md §10 row C, request 1.23.0; and
+`decline_machine_deposit`, request 1.24.0): each one's CLOSED params wall, checked where every request is built
+(`build_request`)."""
 import pytest
 
 from mnem_core import request_record as r
@@ -21,9 +22,10 @@ def _ask(kind="invite_machine", **over):
 
 
 def test_the_four_kinds_are_in_the_vocabulary():
-    for k in ("invite_machine", "invite_actant", "confirm_machine", "revoke_machine_invite"):
+    for k in ("invite_machine", "invite_actant", "confirm_machine", "revoke_machine_invite",
+              "decline_machine_deposit"):
         assert k in r.REQUEST_KINDS
-    assert r.REQUEST_LOCAL_TYPE["$version"] == "1.23.0"
+    assert r.REQUEST_LOCAL_TYPE["$version"] == "1.24.0"
 
 
 @pytest.mark.parametrize("kind", ["invite_machine", "invite_actant"])
@@ -101,6 +103,37 @@ def test_revoke_machine_invite_names_the_invite_and_an_optional_reason():
         r.build_request("revoke_machine_invite", INV, A, created_at=AT, params={"invite_id": INV, "reason": "x" * 501})
     with pytest.raises(ValueError, match="unknown field"):
         r.build_request("revoke_machine_invite", INV, A, created_at=AT, params={"invite_id": INV, "by": A})
+
+
+def test_decline_machine_deposit_names_one_deposit_of_an_invite():
+    ok = {"invite_id": INV, "address": B}
+    out = r.build_request("decline_machine_deposit", INV, A, created_at=AT, params=ok)
+    assert out["kind"] == "decline_machine_deposit" and out["target"] == INV and out["params"] == ok
+    r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={**ok, "reason": "not mine"})
+    with pytest.raises(ValueError, match="target must be"):
+        r.build_request("decline_machine_deposit", A, A, created_at=AT, params=ok)          # the target is the invite
+    with pytest.raises(ValueError, match="missing address"):
+        r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={"invite_id": INV})
+    with pytest.raises(ValueError, match="ss58"):
+        r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={**ok, "address": "not-an-address"})
+    with pytest.raises(ValueError, match="does not decline itself"):
+        r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={"invite_id": INV, "address": A})
+    with pytest.raises(ValueError, match="reason"):
+        r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={**ok, "reason": "x" * 501})
+    with pytest.raises(ValueError, match="unknown field"):
+        r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={**ok, "by": A})
+    with pytest.raises(ValueError, match="object"):
+        r.build_request("decline_machine_deposit", INV, A, created_at=AT, params=None)
+
+
+def test_two_deposits_of_one_invite_are_two_declines_and_a_retry_is_the_same_one():
+    """`params` is in the uuid seed, so declining address B and then address C through the same invite are two
+    requests that coexist, and re-filing the same decline (a retry) is the same uuid."""
+    C = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty"
+    one = r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={"invite_id": INV, "address": B})
+    two = r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={"invite_id": INV, "address": C})
+    again = r.build_request("decline_machine_deposit", INV, A, created_at=AT, params={"invite_id": INV, "address": B})
+    assert one["uuid"] != two["uuid"] and one["uuid"] == again["uuid"]
 
 
 def test_a_status_advance_re_files_the_same_leaf():

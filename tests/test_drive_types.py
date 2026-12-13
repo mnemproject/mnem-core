@@ -111,6 +111,7 @@ GOOD = {
     "a.flac": b"fLaC" + b"\x00" * 32, "tagged.flac": b"ID3\x04\x00\x00\x00\x00\x00\x02\x00\x00fLaC" + b"\x00" * 8,
     "a.ogg": b"OggS" + b"\x00" * 32,
     "a.pdf": b"%PDF-1.7\n" + b"\x00" * 32, "late.pdf": b"\x00" * 100 + b"%PDF-1.4" + b"\x00" * 32,
+    "a.cube": b"TITLE \"grade\"\nLUT_3D_SIZE 2\n0.0 0.0 0.0\n1.0 1.0 1.0\n",
     "a.srt": b"1\n00:00:01,000 --> 00:00:02,000\nHallo Welt \xe2\x80\x94 \xc3\xbc\n",
     "a.vtt": b"\xef\xbb\xbfWEBVTT\n\n00:01.000 --> 00:02.000\nhi\n",
     "a.xmp": b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>',
@@ -129,7 +130,7 @@ SCRIPT = b"#!/bin/sh\nrm -rf ~\n"
 HTML = b"<html><script>alert(1)</script></html>"
 
 
-@pytest.mark.parametrize("name", [n for n in GOOD if not n.endswith((".txt", ".csv", ".srt"))])
+@pytest.mark.parametrize("name", [n for n in GOOD if not n.endswith((".txt", ".csv", ".srt", ".cube"))])
 def test_AN_EXECUTABLE_UNDER_ANY_ALLOWED_NAME_IS_REFUSED(name):
     with pytest.raises(t.TypeRefused, match="contents are not"):
         sniff(name, EXE)

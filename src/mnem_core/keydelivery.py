@@ -56,26 +56,41 @@ def deliverable_hybrid_key(principal_yobj: Optional[dict], requester_address: st
     `deliverable_enc_key`, or None. Only an `enc_keys[]` entry of scheme `x25519+ml-kem-1024` with a
     well-formed key whose X25519 half EQUALS the principal's `enc_key` counts: a hybrid key for a different
     X25519 key would not open the identity's v1 grants, and the grant is keyed by `enc_key`."""
-    from .keywrap import ENC_KEY_SCHEME_HYBRID, PUB_V2_LEN  # noqa: PLC0415
+    from .keywrap import ENC_DERIVATION_MLKEM, ENC_KEY_SCHEME_HYBRID, PUB_V2_LEN  # noqa: PLC0415
 
     enc_key = deliverable_enc_key(principal_yobj, requester_address, verify=verify)
     if not enc_key:
         return None
-    for entry in principal_yobj.get("enc_keys") or []:
-        if not isinstance(entry, dict) or entry.get("scheme") != ENC_KEY_SCHEME_HYBRID:
+    entries = principal_yobj.get("enc_keys")
+    if not isinstance(entries, list):
+        return None
+    # Only an entry derived the way mnem derives it counts (`derivation == ENC_DERIVATION_MLKEM`), and exactly one
+    # distinct key may match: a stale or foreign ML-KEM half beside the reader's own X25519 half would seal a v2
+    # grant the reader cannot open, so more than one candidate falls back to v1.
+    found: set = set()
+    for entry in entries:
+        if (not isinstance(entry, dict) or entry.get("scheme") != ENC_KEY_SCHEME_HYBRID
+                or entry.get("derivation") != ENC_DERIVATION_MLKEM):
             continue
         try:
             key = bytes.fromhex(str(entry.get("key", "")))
         except ValueError:
             continue
         if len(key) == PUB_V2_LEN and key[:32].hex() == enc_key.lower():
-            return key
-    return None
+            found.add(key)
+    return next(iter(found)) if len(found) == 1 else None
+
+
+try:   # the errors a v2 seal can raise on a bad key or a build without ML-KEM; v1 is the fallback for all of them
+    from cryptography.exceptions import UnsupportedAlgorithm as _UnsupportedAlgorithm
+    _HYBRID_SEAL_ERRORS: tuple = (ValueError, ImportError, _UnsupportedAlgorithm)
+except ImportError:    # pragma: no cover
+    _HYBRID_SEAL_ERRORS = (ValueError, ImportError)
 
 
 def deliver_key(book_uuid: str, content_key: bytes, principal_yobj: Optional[dict],
                 requester_address: str, *, verify: Callable[[str, bytes, str], bool],
-                grants_yobj: Optional[dict] = None, hybrid: bool = False) -> dict:
+                grants_yobj: Optional[dict] = None, hybrid: bool = True) -> dict:
     """Seal `content_key` for `book_uuid` to the requester's verified enc_key and return the updated
     key-grants yObj (to file into the book). Extends an existing `grants_yobj` (add another recipient) or
     starts an empty one. Raises `KeyDeliveryError` if the verification gate fails — the caller then defers
@@ -84,8 +99,9 @@ def deliver_key(book_uuid: str, content_key: bytes, principal_yobj: Optional[dic
     The returned yObj is cleartext + per-recipient sealed (safe to store openly in the book); only the
     holder of the recipient enc-private recovers the content key. NEVER logs or returns the raw key.
 
-    `hybrid=True` seals v2 (post-quantum) when the requester has published a hybrid key; otherwise, or when
-    off (the default until the readers can all derive the hybrid private key), the grant is v1."""
+    By default (`hybrid=True`, PQ plan F4) the grant is sealed v2 (post-quantum) wherever the requester has
+    published a valid hybrid `enc_keys[]` key, and `schemes[recipient]` records it; a requester with no such
+    key gets a v1 grant, as before. `hybrid=False` forces v1 (an explicit opt-out)."""
     enc_key = deliverable_enc_key(principal_yobj, requester_address, verify=verify)
     if enc_key is None:
         raise KeyDeliveryError(
@@ -95,11 +111,12 @@ def deliver_key(book_uuid: str, content_key: bytes, principal_yobj: Optional[dic
     if base.get("book_uuid") != book_uuid:
         raise KeyDeliveryError(f"grants yObj is for book {base.get('book_uuid')!r}, not {book_uuid!r}")
     hybrid_public = (deliverable_hybrid_key(principal_yobj, requester_address, verify=verify)
-                     if hybrid else None)      # opt-in: v2 only where the reader published a key AND hybrid is on
+                     if hybrid else None)      # v2 wherever the reader published a key; `hybrid=False` opts out
     try:
         return keygrants.add_grant(base, content_key, bytes.fromhex(enc_key), hybrid_public=hybrid_public)
-    except ValueError:
+    except _HYBRID_SEAL_ERRORS:
         if hybrid_public is None:
             raise
-        # a published hybrid key that is not a valid ML-KEM key: do not fail the delivery, seal v1 to the verified enc_key
+        # a published hybrid key that is not a valid ML-KEM key, or a writer without ML-KEM: do not fail the
+        # delivery, seal v1 to the verified enc_key
         return keygrants.add_grant(base, content_key, bytes.fromhex(enc_key))

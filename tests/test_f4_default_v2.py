@@ -1,0 +1,189 @@
+"""PQ plan F4: new grants are sealed v2 BY DEFAULT wherever the reader has published a hybrid enc_keys[] key.
+
+Invented seeds only. The mutation set in the PR body (default flipped back to v1, scheme tag dropped, combiner
+inputs dropped) fails these tests."""
+import os
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from mnem_core import keygrants
+from mnem_core.keydelivery import deliver_key
+from mnem_core.keywrap import (WRAP_SCHEME_V1, WRAP_SCHEME_V2, KeyUnwrapError, derive_recipient_keypair,
+                               derive_recipient_keypair_v2, hybrid_enc_key_entry, unwrap_key_scheme, wrap_scheme_of)
+from mnem_core.principal import _claim_msg, build_principal
+from mnem_core.recipient_keys import bundle_from_seed
+
+BOOK = "e4104f18-dc82-51af-98ff-f7f4293eb5bf"
+SEED = bytes(range(32))                # invented
+
+
+def _verify(addr, msg, sig):
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(addr)).verify(bytes.fromhex(sig), msg)
+        return True
+    except Exception:
+        return False
+
+
+def _principal(enc_key_hex, enc_keys=None):
+    sk = Ed25519PrivateKey.generate()
+    addr = sk.public_key().public_bytes_raw().hex()
+    pid = f"principal-{addr[:8]}"
+    return build_principal(pid, "person", {addr: sk.sign(_claim_msg(pid)).hex()}, algo="ed25519",
+                           enc_key=enc_key_hex, enc_keys=enc_keys), addr
+
+
+def _hybrid_reader():
+    priv, pub = derive_recipient_keypair_v2(SEED)
+    x_pub = pub[:32].hex()
+    p, addr = _principal(x_pub, [hybrid_enc_key_entry(SEED, enc_key_hex=x_pub)])
+    return p, addr, priv, bytes.fromhex(x_pub)
+
+
+def _v1_reader():
+    x_priv, x_pub = derive_recipient_keypair(bytes(range(1, 33)))
+    p, addr = _principal(x_pub.hex())
+    return p, addr, x_priv, x_pub
+
+
+def test_reader_with_a_published_hybrid_key_gets_v2_by_default():
+    p, addr, priv, x_pub = _hybrid_reader()
+    key = os.urandom(32)
+    g = deliver_key(BOOK, key, p, addr, verify=_verify)                 # no hybrid= argument: the default
+    assert g["schemes"][x_pub.hex()] == WRAP_SCHEME_V2
+    assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V2
+    assert keygrants.unwrap_content_key(g, priv, x_pub) == key
+
+
+def test_reader_without_a_published_key_gets_v1_and_no_scheme_label():
+    p, addr, x_priv, x_pub = _v1_reader()
+    key = os.urandom(32)
+    g = deliver_key(BOOK, key, p, addr, verify=_verify)
+    assert x_pub.hex() not in (g.get("schemes") or {})
+    assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V1
+    assert keygrants.unwrap_content_key(g, x_priv, x_pub) == key
+
+
+def test_hybrid_false_is_the_explicit_opt_out_to_v1():
+    p, addr, priv, x_pub = _hybrid_reader()
+    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify, hybrid=False)
+    assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V1
+    assert x_pub.hex() not in (g.get("schemes") or {})
+
+
+def test_a_v1_blob_swapped_into_a_leaf_recorded_v2_is_refused():
+    p, addr, priv, x_pub = _hybrid_reader()
+    key = os.urandom(32)
+    v2 = deliver_key(BOOK, key, p, addr, verify=_verify)
+    v1 = deliver_key(BOOK, key, p, addr, verify=_verify, hybrid=False)
+    swapped = {**v2, "grants": {**v2["grants"], x_pub.hex(): v1["grants"][x_pub.hex()]}}   # scheme label stays v2
+    assert swapped["schemes"][x_pub.hex()] == WRAP_SCHEME_V2
+    with pytest.raises(KeyUnwrapError):
+        keygrants.unwrap_content_key(swapped, priv, x_pub)
+
+
+def test_a_v2_blob_swapped_into_a_leaf_recorded_v1_is_refused():
+    p, addr, priv, x_pub = _hybrid_reader()
+    key = os.urandom(32)
+    v2 = deliver_key(BOOK, key, p, addr, verify=_verify)
+    swapped = {**v2, "schemes": {}}                                     # label dropped: read as v1
+    with pytest.raises(Exception):
+        keygrants.unwrap_content_key(swapped, priv[:32], x_pub)
+
+
+def test_a_published_hybrid_key_for_another_x25519_key_is_ignored_and_falls_back_to_v1():
+    _, pub = derive_recipient_keypair_v2(SEED)
+    other_priv, other_pub = derive_recipient_keypair(bytes(range(2, 34)))
+    p, addr = _principal(other_pub.hex(), [hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())])
+    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
+    assert wrap_scheme_of(keygrants.grant_for(g, other_pub)) == WRAP_SCHEME_V1
+
+
+def test_the_reading_room_key_path_opens_a_default_v2_grant():
+    """The Room reads with `recipient_private(keys)` = `bundle_from_seed` of the words (readingroom/browse.py,
+    mailbox.py), then `unwrap_content_key`: the same objects used here."""
+    p, addr, priv, x_pub = _hybrid_reader()
+    key = os.urandom(32)
+    g = deliver_key(BOOK, key, p, addr, verify=_verify)
+    room_priv = bundle_from_seed(SEED, x_pub_priv := priv[:32])
+    assert room_priv is not None and len(room_priv) == 96
+    assert keygrants.unwrap_content_key(g, room_priv, x_pub) == key
+    # a reader holding only the 32-byte v1 key (no words) cannot open it: it must never be published a hybrid key
+    with pytest.raises(Exception):
+        keygrants.unwrap_content_key(g, x_pub_priv, x_pub)
+
+
+def test_the_recorded_scheme_is_the_frozen_literal_not_just_the_constant():
+    p, addr, priv, x_pub = _hybrid_reader()
+    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
+    assert g["schemes"][x_pub.hex()] == "x25519+ml-kem-1024/v2"        # written into published leaves: never renamed
+    assert WRAP_SCHEME_V1 == "x25519/v1"
+
+
+# ---- hardening (review of #29) ------------------------------------------------------------------------------
+
+from mnem_core.keydelivery import deliverable_hybrid_key                       # noqa: E402
+from mnem_core.keywrap import ENC_DERIVATION_MLKEM, ENC_KEY_SCHEME_HYBRID      # noqa: E402
+
+
+def _entry_with(x_pub_hex, mlkem_half: bytes, **extra):
+    return {"scheme": ENC_KEY_SCHEME_HYBRID, "key": (bytes.fromhex(x_pub_hex) + mlkem_half).hex(),
+            "derivation": ENC_DERIVATION_MLKEM, **extra}
+
+
+def test_a_hybrid_entry_with_an_invalid_mlkem_half_yields_a_v1_grant_with_no_label():
+    _, pub = derive_recipient_keypair_v2(SEED)
+    x_pub = pub[:32].hex()
+    p, addr = _principal(x_pub, [_entry_with(x_pub, b"\xff" * 1568)])          # right X25519 half, junk ML-KEM half
+    assert deliverable_hybrid_key(p, addr, verify=_verify) is not None          # passes the shape gate...
+    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)             # ...and the fallback saves the delivery
+    assert wrap_scheme_of(keygrants.grant_for(g, bytes.fromhex(x_pub))) == WRAP_SCHEME_V1
+    assert x_pub not in (g.get("schemes") or {})
+
+
+def test_the_fallback_also_covers_a_writer_without_mlkem(monkeypatch):
+    p, addr, priv, x_pub = _hybrid_reader()
+    def boom(*a, **k):
+        raise ImportError("no ML-KEM in this build")
+    monkeypatch.setattr(keygrants, "seal_key_to_v2", boom)
+    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
+    assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V1
+
+
+def test_deliverable_hybrid_key_pins_the_x25519_half_check():
+    _, pub = derive_recipient_keypair_v2(SEED)
+    _, other_pub = derive_recipient_keypair(bytes(range(7, 39)))
+    ok_p, ok_addr = _principal(pub[:32].hex(), [hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())])
+    assert deliverable_hybrid_key(ok_p, ok_addr, verify=_verify) == pub
+    bad_p, bad_addr = _principal(other_pub.hex(), [hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())])
+    assert deliverable_hybrid_key(bad_p, bad_addr, verify=_verify) is None       # X25519 half != enc_key
+
+
+@pytest.mark.parametrize("bad", [5, True, "x", {"a": 1}])
+def test_a_non_list_enc_keys_is_none_not_a_crash(bad):
+    _, pub = derive_recipient_keypair_v2(SEED)
+    p, addr = _principal(pub[:32].hex())
+    p["enc_keys"] = bad
+    assert deliverable_hybrid_key(p, addr, verify=_verify) is None
+
+
+def test_an_entry_without_the_mnem_derivation_is_not_accepted():
+    _, pub = derive_recipient_keypair_v2(SEED)
+    e = hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())
+    for mutated in ({**e, "derivation": "something-else"}, {k: v for k, v in e.items() if k != "derivation"}):
+        p, addr = _principal(pub[:32].hex(), [mutated])
+        assert deliverable_hybrid_key(p, addr, verify=_verify) is None
+
+
+def test_two_different_hybrid_keys_for_one_x25519_half_fall_back_to_v1():
+    _, pub = derive_recipient_keypair_v2(SEED)
+    x_pub = pub[:32].hex()
+    _, foreign = derive_recipient_keypair_v2(bytes(range(9, 41)))
+    stale = _entry_with(x_pub, foreign[32:])                                  # reader's X25519 + someone else's ML-KEM
+    p, addr = _principal(x_pub, [hybrid_enc_key_entry(SEED, enc_key_hex=x_pub), stale])
+    assert deliverable_hybrid_key(p, addr, verify=_verify) is None
+    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
+    assert wrap_scheme_of(keygrants.grant_for(g, bytes.fromhex(x_pub))) == WRAP_SCHEME_V1
+    dup, dupaddr = _principal(x_pub, [hybrid_enc_key_entry(SEED, enc_key_hex=x_pub)] * 2)   # same key twice is fine
+    assert deliverable_hybrid_key(dup, dupaddr, verify=_verify) == pub

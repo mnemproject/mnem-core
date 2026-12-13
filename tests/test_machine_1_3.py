@@ -52,9 +52,9 @@ def _m(name="m-1", addresses=(ALICE,), kind="unclassified", person=ALICE, handle
                             joined_at=NOW, owner={"handle": handle}, kind=kind, **kw)
 
 
-def test_the_type_is_1_3_0_with_handle_and_unclassified():
+def test_the_type_is_1_4_0_with_handle_and_unclassified():
     t = dm.MACHINE_LOCAL_TYPE
-    assert t["$version"] == "1.3.0"
+    assert t["$version"] == "1.4.0"                  # 1.3.0 added handle and unclassified; 1.4.0 added `good_at` (MC1)
     props = t["schema"]["properties"]
     assert "handle" in props["owner"]["properties"]
     assert "unclassified" in props["kind"]["enum"]

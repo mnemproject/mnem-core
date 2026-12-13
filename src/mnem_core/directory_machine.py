@@ -102,8 +102,10 @@ import threading
 import math
 import re
 import secrets
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
+from ipaddress import IPv6Address
 from typing import Any, Callable, Iterable, Optional
 from uuid import UUID, uuid5
 
@@ -117,6 +119,7 @@ MACHINE_YTYPE = "/ytypes/machine/"
 AGENT_IDENTITY_YTYPE = "/ytypes/agent_identity/"
 AVAILABILITY_YTYPE = "/ytypes/availability/"
 MACHINE_SESSION_YTYPE = "/ytypes/machine_session/"
+MACHINE_CAPACITY_YTYPE = "/ytypes/machine_capacity/"
 
 #: The `/people/` family's folder (no leading slash, as `list_records` takes it) and what a staged write returns.
 PEOPLE_FOLDER = "people"
@@ -138,6 +141,27 @@ MACHINE_ADDRESS_STATUSES = ("active", "retired")
 MACHINE_ADDRESS_KEYS = ("address", "status", "added_at")
 AGENT_STATUSES = ("active", "retired")
 ENVIRONMENTS = ("claude-code", "claude-app", "cloud-routine", "other")
+
+# agent_identity 1.2.0 (machine-agents design, PT1): what the CUSTODIAN records about a commissioned agent. The
+# agent edits its own principal book, so anything that limits it lives here, never there. Closed lists, in code.
+AGENT_ROLES = ("machine_agent", "duet")
+AUTHOR_CAPABILITIES = ("work_codebook", "open_pr")
+REVIEWER_CAPABILITIES = ("review_pr", "land_pr")
+MACHINE_AGENT_CAPABILITIES = ("work_codebook", "open_pr", "post_report", "message_agents", "review_pr", "land_pr")
+DUET_CAPABILITIES = ("read_inbox", "draft_assignment", "draft_rule")
+#: Every capability there is. None of them spends money, deploys, makes a namespace, changes a seat or signs sudo.
+AGENT_CAPABILITIES = MACHINE_AGENT_CAPABILITIES + DUET_CAPABILITIES
+ROLE_CAPABILITIES = {"machine_agent": MACHINE_AGENT_CAPABILITIES, "duet": DUET_CAPABILITIES}
+AGENT_COMMISSION_KEYS = ("role", "purpose", "scope", "capabilities", "commissioned_by")
+PURPOSE_CHARS = 280
+SCOPE_LIST_MAX = 32
+#: A machine's free-form DESCRIPTION (machine 1.4.0, MC1): what it is good at, in the person's own words. At most this
+#: many characters (code points); never specs (`description_refusal`).
+DESCRIPTION_CHARS = 280
+#: The keys a machine's `machine_capacity` record carries (MC1): the person's typed token budgets, never a plan's.
+MACHINE_CAPACITY_KEYS = ("budget_5h_tokens", "budget_week_tokens", "buffer_percent", "set_by", "approved_at")
+BUFFER_PERCENT_MAX = 50
+BUDGET_TOKENS_MAX = 10 ** 12
 
 #: A machine or agent name: lowercase `[a-z0-9-]`, 1–40 characters, starting with a letter or digit. It is a
 #: path segment, so nothing else is allowed in it.
@@ -166,6 +190,7 @@ _ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+
 
 # identifier-shaped values (O3): refused in every spec string
 _UUID_RE = re.compile(r"[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12}")
+_BOOK_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 _MAC_RE = re.compile(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}")
 _HEX_RUN_RE = re.compile(r"[0-9A-Fa-f]{12,}")
 _UPPER_RUN_RE = re.compile(r"[A-Z0-9]{10,}")       # base32 / serial-like: counts when it mixes letters and digits
@@ -174,6 +199,7 @@ _LOWER_RUN_RE = re.compile(r"[a-z0-9]{16,}")
 _MACHINE_UUID_NAMESPACE = UUID("3e6b1f0a-58c2-4d97-9a1e-6f2c8b4d7e15")
 _AGENT_UUID_NAMESPACE = UUID("9d4a7c2e-1b85-4f36-8e0d-2a7f5c9b1e48")
 _AVAILABILITY_UUID_NAMESPACE = UUID("c5e28f14-7a3d-4b69-9f02-8d1e6a4c3b57")
+_CAPACITY_UUID_NAMESPACE = UUID("a7d3c915-2e6b-4f08-b194-5c0e8a7d2f63")
 
 
 # ---- the book-local type documents ------------------------------------------------------------------------
@@ -216,7 +242,11 @@ MACHINE_LOCAL_TYPE: dict = _local_type(
     "person, fixed for life) and `kind` is required; `kind` gains `unclassified` (written at join until the "
     "custodian ticks the machine, and read as headless); `fingerprint` is optional for a handle-owned record. "
     "A handle-owned record is filed at BOTH /actants/<aa>/<person>/machines/<m>/ and "
-    "/people/<6 shards>/<handle>/machines/<m>/, the same record, in one batch.",
+    "/people/<6 shards>/<handle>/machines/<m>/, the same record, in one batch. "
+    "1.3.0 -> 1.4.0 (machine agents, MC1): one OPTIONAL `good_at` (at most 280 characters), the machine's "
+    "free-form description: what it is good at, in the person's own words. Free-form prose, never specs: text that looks like a spec (a number with "
+    "a unit, an IP address, a host name, a serial, an operating system, a chip or model) is refused by the builder. "
+    "The person's claim, not a measurement; display and guidance only.",
     {
         "person": _s("a canonical ss58 address: the person's ROOT address on a record filed before 1.3.0; on a "
                      "handle-owned (1.3.0) record only the OLD-PATH KEY (the first address ever bound to the person, "
@@ -262,16 +292,23 @@ MACHINE_LOCAL_TYPE: dict = _local_type(
         "status": {"type": "string", "enum": list(MACHINE_STATUSES), "description": "active or retired"},
         "joined_at": _s("ISO 8601"),
         "retired_at": _s("ISO 8601"),
+        "good_at": {"type": "string", "minLength": 1, "maxLength": DESCRIPTION_CHARS,
+                    "description": "1.4.0, optional: the machine's free-form description, what it is good at in the "
+                                   "person's own words; prose, never specs, hostnames, IPs or serials. Not named "
+                                   "`description`: every yObj's envelope already carries that key"},
     },
     ["machine", "spec", "status", "joined_at"],
-    version="1.3.0")
+    version="1.4.0")
 
 AGENT_IDENTITY_LOCAL_TYPE: dict = _local_type(
     "agent_identity", "Agent identity",
     "A named agent on one of a person's machines, with its own chain address. The person is responsible for "
     "it. It may report to another agent of the same person (on any of their machines) or to the person; the "
     "chain must end at the person. A directory, never a permission. Book-local to the directory. "
-    "1.0.0 -> 1.1.0: optional `reports_to`.",
+    "1.0.0 -> 1.1.0: optional `reports_to`. 1.1.0 -> 1.2.0: optional commission fields, written by the custodian "
+    "and never by the agent (`role`, `purpose`, `scope`, `capabilities[]`, `commissioned_by`): all five or none. "
+    "They are display and guidance for the person, the console and the agent's prompt; the chain's seats are the "
+    "gate.",
     {
         "person": _s("the person's canonical ss58"),
         "machine": _s("the machine the agent runs on"),
@@ -286,9 +323,24 @@ AGENT_IDENTITY_LOCAL_TYPE: dict = _local_type(
         "status": {"type": "string", "enum": list(AGENT_STATUSES), "description": "active or retired"},
         "created_at": _s("ISO 8601"),
         "retired_at": _s("ISO 8601"),
+        "role": {"type": "string", "enum": list(AGENT_ROLES),
+                 "description": "optional (with the four below): what the agent is for"},
+        "purpose": {"type": "string", "maxLength": PURPOSE_CHARS,
+                    "description": "optional: one sentence on why the agent exists"},
+        "scope": {"type": "object",
+                  "properties": {"namespaces": {"type": "array", "items": {"type": "string"},
+                                                "maxItems": SCOPE_LIST_MAX},
+                                 "books": {"type": "array", "items": {"type": "string"},
+                                           "maxItems": SCOPE_LIST_MAX}},
+                  "additionalProperties": False,
+                  "description": "optional: the namespaces and books (uuids) it may be seated on; a plan, not a seat"},
+        "capabilities": {"type": "array", "items": {"type": "string", "enum": list(AGENT_CAPABILITIES)},
+                         "description": "optional: a CLOSED list; an author (work_codebook, open_pr) never also a "
+                                        "reviewer (review_pr, land_pr); a role may hold only its own"},
+        "commissioned_by": _s("optional: the handle of the person who commissioned the agent"),
     },
     ["person", "machine", "agent", "address", "environment", "responsible", "status", "created_at"],
-    version="1.1.0")
+    version="1.2.0")
 
 AVAILABILITY_LOCAL_TYPE: dict = _local_type(
     "availability", "Availability",
@@ -300,6 +352,29 @@ AVAILABILITY_LOCAL_TYPE: dict = _local_type(
         "updated_at": _s("ISO 8601"),
     },
     ["person", "main", "updated_at"])
+
+MACHINE_CAPACITY_LOCAL_TYPE: dict = _local_type(
+    "machine_capacity", "Machine capacity",
+    "How much agent work a machine may take: the PERSON's own typed token budgets for a rolling 5-hour and a "
+    "rolling 7-day window, and a buffer. One record per machine, filed beside the machine's record "
+    "(`.../machines/<m>/capacity.yobj`) and overwritten by a re-file; changing a budget is a new approval. "
+    "No plan's numbers are ever written by code: the person types the budgets and approves them. They are a cap "
+    "the machine holds itself to, never a measurement and never a grant. Book-local to the directory.",
+    {
+        "person": _s("the person's canonical ss58 (the machine record's `person` key)"),
+        "machine": {"type": "string", "pattern": NAME_RE.pattern.replace("\\Z", "$"),
+                    "description": "the machine's name; the machine must exist and be active when this is filed"},
+        "budget_5h_tokens": {"type": "integer", "minimum": 1, "maximum": BUDGET_TOKENS_MAX,
+                             "description": "tokens the machine may use in a rolling 5-hour window"},
+        "budget_week_tokens": {"type": "integer", "minimum": 1, "maximum": BUDGET_TOKENS_MAX,
+                               "description": "tokens the machine may use in a rolling 7-day window; at least "
+                                              "the 5-hour budget"},
+        "buffer_percent": {"type": "integer", "minimum": 0, "maximum": BUFFER_PERCENT_MAX,
+                           "description": "percent of both budgets held back, 0 to 50"},
+        "set_by": _s("who typed the budgets: the machine's owner, the person's ss58 or the owning directory handle"),
+        "approved_at": _s("ISO 8601, when the person approved these numbers"),
+    },
+    ["person", "machine", "budget_5h_tokens", "budget_week_tokens", "buffer_percent", "set_by", "approved_at"])
 
 CONNECT_MODES = ("operate", "view")
 
@@ -323,7 +398,7 @@ MACHINE_SESSION_LOCAL_TYPE: dict = _local_type(
     ["department", "machine", "person", "address", "at", "mode", "nonce"])
 
 LOCAL_TYPES: tuple = (MACHINE_LOCAL_TYPE, AGENT_IDENTITY_LOCAL_TYPE, AVAILABILITY_LOCAL_TYPE,
-                      MACHINE_SESSION_LOCAL_TYPE)
+                      MACHINE_SESSION_LOCAL_TYPE, MACHINE_CAPACITY_LOCAL_TYPE)
 
 
 # ---- addresses: prefix-42 ss58, compared by public key -----------------------------------------------------
@@ -497,6 +572,12 @@ def identifier_shape(value: str) -> Optional[str]:
     text containing "serial"."""
     if "serial" in value.lower():
         return "a serial number"
+    return _identifier_run_shape(value)
+
+
+def _identifier_run_shape(value: str) -> Optional[str]:
+    """`identifier_shape` without the word "serial": the shapes of a UUID, a MAC address, a long hex run and a
+    serial-like run (a description of prose may say "serialization")."""
     if _UUID_RE.search(value):
         return "a UUID"
     if _MAC_RE.search(value):
@@ -538,6 +619,622 @@ def check_spec(spec: Any) -> dict:
                 raise ValueError(f"spec.{k} is a non-negative number")
         out[k] = v
     return out
+
+
+# ---- a machine's free-form description: prose, never specs (machine 1.4.0, MC1) ---------------------------------
+#
+# The O16 promise stands: no OS, model or other specs about a machine are ever sent. The person says what the machine
+# is GOOD AT in their own words ("good at testing and front end work; always on"). `description_refusal` is the pure
+# check that keeps specs out: it refuses text that LOOKS like one and says why, so the person rewrites it in words.
+# It is a BEST-EFFORT GUARD RAIL, not a proof: the person reads and approves the exact text before anything is sent,
+# and that approval is the real check. Spelled-out numbers beyond the lists below, homoglyphs, a hyphenated host name
+# or an odd spelling can pass, as with `identifier_shape`. What it does NOT allow is hidden text: the stored string
+# is exactly what the person saw, so invisible and direction-changing characters are refused outright.
+
+_NUMBER_WORDS = (r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
+                 r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|"
+                 r"thousand|million|dual|quad|hexa|octa|deca|twin")
+_HARDWARE_NOUNS = (r"(?:kilo|mega|giga|tera|peta)bytes?|gigs?|megs?|[kmgtp]b|cores?|threads?|v?cpus?|gpus?|rams?|"
+                   r"memory|sockets?|processors?|(?:mega|giga)hertz|hertz|ghz|mhz")
+# digits with a unit: sizes, frequencies, counts of hardware, power, display, throughput ("16 GB", "3.2GHz", "8-core").
+# kHz and fps are left to prose ("48 kHz audio", "60 fps games"); a bare "16G" counts as a size.
+_UNIT_WORDS = (
+    r"[kmgtp]i?b(?:ytes?)?|kilobytes?|megabytes?|gigabytes?|terabytes?|petabytes?|gigs?|megs?"
+    r"|[mgt]hz|hz|[mgt]?hertz|[kmg]bps|[kmg]bit(?:s|/s)?|[kmg]b/s|bits?"
+    r"|cores?|threads?|v?cpus?|gpus?|sockets?|tflops?|gflops?|tops|mah|wh|watts?|[km]?w|rpm|ppi|dpi|mp|nm"
+    r"|inch(?:es)?|ghz|mhz|rams?|vram|memory|ssd|hdd|storage|disk|g(?![A-Za-z])")
+_NUM_UNIT_RE = re.compile(r"(?<![0-9.,])\d[\d,_]*(?:\.\d+)?[\s\-]*(?:" + _UNIT_WORDS + r")(?![A-Za-z])",
+                          re.IGNORECASE)
+_WORD_COUNT_RE = re.compile(r"\b(?:" + _NUMBER_WORDS + r")[\s\-]*(?:" + _HARDWARE_NOUNS + r")(?![A-Za-z])",
+                            re.IGNORECASE)
+_HW_THEN_NUM_RE = re.compile(r"\b(?:ram|vram|memory|storage|disk|ssd|hdd|cores?|threads?)\W{0,3}(?:of\s+)?\d",
+                             re.IGNORECASE)
+_IPV4_RE = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w])")
+_IPV6_CANDIDATE_RE = re.compile(r"[\[\(]?[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.%a-z0-9]*[\]\)]?")
+_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://|\bwww\.", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[A-Za-z]{2,}")
+#: host-name endings: private-network names and the common public ones. A bare `Node.js` or `e.g.` is prose.
+_HOST_TLDS = (
+    "local|lan|internal|intranet|home|corp|localdomain|localhost|private|arpa|test|invalid|"
+    "com|net|org|io|dev|app|sg|co|edu|gov|ai|cloud|xyz|info|biz|me|us|uk|de|fr|in|jp|cn|ru|au|ca")
+_HOST_RE = re.compile(r"(?<![\w.\-])(?:[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?\.)+(?:" + _HOST_TLDS
+                      + r")(?![\w\-])|\blocalhost\b", re.IGNORECASE)
+_HOST_DEEP_RE = re.compile(r"(?<![\w.\-])(?:[A-Za-z][A-Za-z0-9\-]+\.){2,}[A-Za-z][A-Za-z0-9\-]+(?![\w\-])")
+_SERIAL_WORD_RE = re.compile(r"\bserials?\b|\bs/n\b|\bsn\s*[:#]|\bimei\b|\bservice tag\b|\basset tag\b", re.IGNORECASE)
+_SECRET_RE = re.compile(r"\b(?:sk|pk|rk)[-_][A-Za-z0-9_\-]{16,}|\b(?:ghp|gho|ghs|ghu|xox[abprs])[-_][A-Za-z0-9_\-]{12,}"
+                        r"|\bAKIA[0-9A-Z]{12,}|\bBearer\s+\S{8,}|-----BEGIN", re.IGNORECASE)
+_BASE58_RUN_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{40,}")
+_MIXED_RUN_RE = re.compile(r"[A-Za-z0-9]{20,}")        # a mixed-case or letter-and-digit run this long is a key/id
+# OS names. Words that are also prose ("windows", "arch") only count capitalised.
+_OS_CASE_FREE_RE = re.compile(
+    r"\b(?:macos|mac os x?|os x|ipados|tvos|watchos|linux|ubuntu|debian|fedora|centos|rhel|android|chromeos|freebsd|"
+    r"openbsd|netbsd|nixos|raspbian|gentoo|manjaro|opensuse|solaris|proxmox|esxi|wsl2?|big sur|monterey|catalina|"
+    r"mojave|sonoma|sequoia|ventura|tahoe|pop!_os|windows\s*\d+|win(?:10|11))\b", re.IGNORECASE)
+_OS_CAPITAL_RE = re.compile(r"\b(?:Windows|WINDOWS|iOS|Arch)\b")
+# chips, GPUs and machine models; device and maker words that name hardware
+_CHIP_WORDS_RE = re.compile(
+    r"\b(?:ryzen|threadripper|epyc|xeon|celeron|pentium|core\s+ultra|snapdragon|exynos|tegra|apple\s+silicon|"
+    r"intel|amd|nvidia|geforce|rtx|gtx|radeon|quadro|jetson|dgx|arm64|aarch64|x86(?:[-_]64)?|x64|amd64|risc-?v|"
+    r"macbook|imac|mac\s*(?:mini|studio|pro)|thinkpad|optiplex|raspberry\s*pi|surface\s+(?:pro|laptop|book)|"
+    r"m-?series|iphone|ipad|vision\s+pro|qualcomm|graviton|tpus?|ddr\d|lpddr\d?x?|nvme|pcie|thunderbolt|"
+    r"tesla\s+[a-z]\d+)\b", re.IGNORECASE)
+_DEVICE_CAPITAL_RE = re.compile(r"\bPixel\s*(?:\d|Pro|Fold|Watch)|\bGalaxy\s*(?:S|Z|Note|Tab|A)\w*")
+_APPLE_M_RE = re.compile(r"\bM[1-9]\d?(?:\s*(?:Pro|Max|Ultra))?\b|\bm[1-9]\d?\s*(?:chip|pro|max|ultra)\b",
+                         re.IGNORECASE)                                    # "M4", "M3 Max", "m4 chip"
+_APPLE_M_CAPITAL_ONLY_RE = re.compile(r"\bM[1-9]\d?\b")
+_MAC_MODEL_RE = re.compile(r"\b(?:MacBook|iMac|Macmini|MacPro|Mac)\w*\d+,\d+\b")   # "MacBookPro18,3"
+_CORE_I_RE = re.compile(r"\bi[3579](?:-?\d{3,5}[A-Za-z]{0,2})?\b")            # "i7", "i9-13900K"
+_MODEL_NO_RE = re.compile(r"\b[A-Za-z]{1,4}-?\d{3,5}[A-Za-z]{0,3}\b")          # "A100", "H100", "RTX4090"
+_GPU_COUNT_RE = re.compile(r"\b[A-Z]\d{1,2}\s*(?:GPU|CPU)s?\b")                # "L4 GPU"
+#: shapes like a model number that are codecs and standards in prose
+_MODEL_NO_PROSE_RE = re.compile(r"^(?:x26[45]|h26[1-5]|iso\d{4,5}|rfc\d{3,5})$", re.IGNORECASE)
+_SINGLES_RUN_RE = re.compile(r"(?<![^\W_])[^\W_](?:[\s.\-_]+[^\W_])+(?![^\W_])")    # "1 6 G B" -> one token
+#: characters that show nothing or change what is shown: refused outright (the stored text is what was approved)
+_INVISIBLE = frozenset(map(chr, (0x034F, 0x115F, 0x1160, 0x16FE4, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F,
+                                 0x1D159, 0x2800, 0x3164, 0xFFA0)))
+_ZWNJ, _ZWJ = chr(0x200C), chr(0x200D)
+_JOINERS = _ZWNJ + _ZWJ
+_VS16 = chr(0xFE0F)
+_KEYCAP = chr(0x20E3)
+#: ONE cap on the invisible joiners and U+FE0F selectors a text may carry, all together. A real text needs a handful
+#: (a family emoji has three joiners); every one past this is a place to hide a bit, so it is refused.
+_INVISIBLE_MAX = 12
+#: Unicode data (Unicode 17, generated from the Emoji_Presentation and Emoji properties; flattened sorted start,end
+#: pairs). `_EMOJI_PRESENTATION`: characters that already show as emoji (a face, a skin tone, a regional indicator).
+#: `_EMOJI_TEXT_DEFAULT`: Emoji=Yes and Emoji_Presentation=No: they show as text until U+FE0F asks for the emoji look
+#: (a heart, a sun, a copyright sign, an arrow). Digits, # and * (keycap bases) are handled apart. Code points this
+#: Python's `unicodedata` does not know yet are category Cn and are refused before these tables are read.
+_EMOJI_PRESENTATION_PAIRS = (
+    0x231A, 0x231B, 0x23E9, 0x23EC, 0x23F0, 0x23F0, 0x23F3, 0x23F3, 0x25FD, 0x25FE, 0x2614, 0x2615, 0x2648, 0x2653,
+    0x267F, 0x267F, 0x2693, 0x2693, 0x26A1, 0x26A1, 0x26AA, 0x26AB, 0x26BD, 0x26BE, 0x26C4, 0x26C5, 0x26CE, 0x26CE,
+    0x26D4, 0x26D4, 0x26EA, 0x26EA, 0x26F2, 0x26F3, 0x26F5, 0x26F5, 0x26FA, 0x26FA, 0x26FD, 0x26FD, 0x2705, 0x2705,
+    0x270A, 0x270B, 0x2728, 0x2728, 0x274C, 0x274C, 0x274E, 0x274E, 0x2753, 0x2755, 0x2757, 0x2757, 0x2795, 0x2797,
+    0x27B0, 0x27B0, 0x27BF, 0x27BF, 0x2B1B, 0x2B1C, 0x2B50, 0x2B50, 0x2B55, 0x2B55, 0x1F004, 0x1F004, 0x1F0CF,
+    0x1F0CF, 0x1F18E, 0x1F18E, 0x1F191, 0x1F19A, 0x1F1E6, 0x1F1FF, 0x1F201, 0x1F201, 0x1F21A, 0x1F21A, 0x1F22F,
+    0x1F22F, 0x1F232, 0x1F236, 0x1F238, 0x1F23A, 0x1F250, 0x1F251, 0x1F300, 0x1F320, 0x1F32D, 0x1F335, 0x1F337,
+    0x1F37C, 0x1F37E, 0x1F393, 0x1F3A0, 0x1F3CA, 0x1F3CF, 0x1F3D3, 0x1F3E0, 0x1F3F0, 0x1F3F4, 0x1F3F4, 0x1F3F8,
+    0x1F43E, 0x1F440, 0x1F440, 0x1F442, 0x1F4FC, 0x1F4FF, 0x1F53D, 0x1F54B, 0x1F54E, 0x1F550, 0x1F567, 0x1F57A,
+    0x1F57A, 0x1F595, 0x1F596, 0x1F5A4, 0x1F5A4, 0x1F5FB, 0x1F64F, 0x1F680, 0x1F6C5, 0x1F6CC, 0x1F6CC, 0x1F6D0,
+    0x1F6D2, 0x1F6D5, 0x1F6D8, 0x1F6DC, 0x1F6DF, 0x1F6EB, 0x1F6EC, 0x1F6F4, 0x1F6FC, 0x1F7E0, 0x1F7EB, 0x1F7F0,
+    0x1F7F0, 0x1F90C, 0x1F93A, 0x1F93C, 0x1F945, 0x1F947, 0x1F9FF, 0x1FA70, 0x1FA7C, 0x1FA80, 0x1FA8A, 0x1FA8E,
+    0x1FAC6, 0x1FAC8, 0x1FAC8, 0x1FACD, 0x1FADC, 0x1FADF, 0x1FAEA, 0x1FAEF, 0x1FAF8,
+)
+_EMOJI_TEXT_DEFAULT_PAIRS = (
+    0xA9, 0xA9, 0xAE, 0xAE, 0x203C, 0x203C, 0x2049, 0x2049, 0x2122, 0x2122, 0x2139, 0x2139, 0x2194, 0x2199, 0x21A9,
+    0x21AA, 0x2328, 0x2328, 0x23CF, 0x23CF, 0x23ED, 0x23EF, 0x23F1, 0x23F2, 0x23F8, 0x23FA, 0x24C2, 0x24C2, 0x25AA,
+    0x25AB, 0x25B6, 0x25B6, 0x25C0, 0x25C0, 0x25FB, 0x25FC, 0x2600, 0x2604, 0x260E, 0x260E, 0x2611, 0x2611, 0x2618,
+    0x2618, 0x261D, 0x261D, 0x2620, 0x2620, 0x2622, 0x2623, 0x2626, 0x2626, 0x262A, 0x262A, 0x262E, 0x262F, 0x2638,
+    0x263A, 0x2640, 0x2640, 0x2642, 0x2642, 0x265F, 0x2660, 0x2663, 0x2663, 0x2665, 0x2666, 0x2668, 0x2668, 0x267B,
+    0x267B, 0x267E, 0x267E, 0x2692, 0x2692, 0x2694, 0x2697, 0x2699, 0x2699, 0x269B, 0x269C, 0x26A0, 0x26A0, 0x26A7,
+    0x26A7, 0x26B0, 0x26B1, 0x26C8, 0x26C8, 0x26CF, 0x26CF, 0x26D1, 0x26D1, 0x26D3, 0x26D3, 0x26E9, 0x26E9, 0x26F0,
+    0x26F1, 0x26F4, 0x26F4, 0x26F7, 0x26F9, 0x2702, 0x2702, 0x2708, 0x2709, 0x270C, 0x270D, 0x270F, 0x270F, 0x2712,
+    0x2712, 0x2714, 0x2714, 0x2716, 0x2716, 0x271D, 0x271D, 0x2721, 0x2721, 0x2733, 0x2734, 0x2744, 0x2744, 0x2747,
+    0x2747, 0x2763, 0x2764, 0x27A1, 0x27A1, 0x2934, 0x2935, 0x2B05, 0x2B07, 0x3030, 0x3030, 0x303D, 0x303D, 0x3297,
+    0x3297, 0x3299, 0x3299, 0x1F170, 0x1F171, 0x1F17E, 0x1F17F, 0x1F202, 0x1F202, 0x1F237, 0x1F237, 0x1F321,
+    0x1F321, 0x1F324, 0x1F32C, 0x1F336, 0x1F336, 0x1F37D, 0x1F37D, 0x1F396, 0x1F397, 0x1F399, 0x1F39B, 0x1F39E,
+    0x1F39F, 0x1F3CB, 0x1F3CE, 0x1F3D4, 0x1F3DF, 0x1F3F3, 0x1F3F3, 0x1F3F5, 0x1F3F5, 0x1F3F7, 0x1F3F7, 0x1F43F,
+    0x1F43F, 0x1F441, 0x1F441, 0x1F4FD, 0x1F4FD, 0x1F549, 0x1F54A, 0x1F56F, 0x1F570, 0x1F573, 0x1F579, 0x1F587,
+    0x1F587, 0x1F58A, 0x1F58D, 0x1F590, 0x1F590, 0x1F5A5, 0x1F5A5, 0x1F5A8, 0x1F5A8, 0x1F5B1, 0x1F5B2, 0x1F5BC,
+    0x1F5BC, 0x1F5C2, 0x1F5C4, 0x1F5D1, 0x1F5D3, 0x1F5DC, 0x1F5DE, 0x1F5E1, 0x1F5E1, 0x1F5E3, 0x1F5E3, 0x1F5E8,
+    0x1F5E8, 0x1F5EF, 0x1F5EF, 0x1F5F3, 0x1F5F3, 0x1F5FA, 0x1F5FA, 0x1F6CB, 0x1F6CB, 0x1F6CD, 0x1F6CF, 0x1F6E0,
+    0x1F6E5, 0x1F6E9, 0x1F6E9, 0x1F6F0, 0x1F6F0, 0x1F6F3, 0x1F6F3,
+)
+
+
+#: `_VS16_BASE_PAIRS`: the bases of the standard emoji variation sequences (emoji-variation-sequences.txt, Unicode 17,
+#: ASCII keycap bases left out): U+FE0F after one of these asks for the emoji look and changes what is shown. It holds the
+#: text-default emoji and the ones that already default to emoji and still have a text form (a star, a lightning bolt,
+#: a football, hot beverage, hourglass: the iPhone keyboard types these with U+FE0F).
+_VS16_BASE_PAIRS = (
+    0xA9, 0xA9, 0xAE, 0xAE, 0x203C, 0x203C, 0x2049, 0x2049, 0x2122, 0x2122, 0x2139, 0x2139, 0x2194, 0x2199, 0x21A9,
+    0x21AA, 0x231A, 0x231B, 0x2328, 0x2328, 0x23CF, 0x23CF, 0x23E9, 0x23F3, 0x23F8, 0x23FA, 0x24C2, 0x24C2, 0x25AA,
+    0x25AB, 0x25B6, 0x25B6, 0x25C0, 0x25C0, 0x25FB, 0x25FE, 0x2600, 0x2604, 0x260E, 0x260E, 0x2611, 0x2611, 0x2614,
+    0x2615, 0x2618, 0x2618, 0x261D, 0x261D, 0x2620, 0x2620, 0x2622, 0x2623, 0x2626, 0x2626, 0x262A, 0x262A, 0x262E,
+    0x262F, 0x2638, 0x263A, 0x2640, 0x2640, 0x2642, 0x2642, 0x2648, 0x2653, 0x265F, 0x2660, 0x2663, 0x2663, 0x2665,
+    0x2666, 0x2668, 0x2668, 0x267B, 0x267B, 0x267E, 0x267F, 0x2692, 0x2697, 0x2699, 0x2699, 0x269B, 0x269C, 0x26A0,
+    0x26A1, 0x26A7, 0x26A7, 0x26AA, 0x26AB, 0x26B0, 0x26B1, 0x26BD, 0x26BE, 0x26C4, 0x26C5, 0x26C8, 0x26C8, 0x26CE,
+    0x26CF, 0x26D1, 0x26D1, 0x26D3, 0x26D4, 0x26E9, 0x26EA, 0x26F0, 0x26F5, 0x26F7, 0x26FA, 0x26FD, 0x26FD, 0x2702,
+    0x2702, 0x2705, 0x2705, 0x2708, 0x270D, 0x270F, 0x270F, 0x2712, 0x2712, 0x2714, 0x2714, 0x2716, 0x2716, 0x271D,
+    0x271D, 0x2721, 0x2721, 0x2728, 0x2728, 0x2733, 0x2734, 0x2744, 0x2744, 0x2747, 0x2747, 0x274C, 0x274C, 0x274E,
+    0x274E, 0x2753, 0x2755, 0x2757, 0x2757, 0x2763, 0x2764, 0x2795, 0x2797, 0x27A1, 0x27A1, 0x27B0, 0x27B0, 0x27BF,
+    0x27BF, 0x2934, 0x2935, 0x2B05, 0x2B07, 0x2B1B, 0x2B1C, 0x2B50, 0x2B50, 0x2B55, 0x2B55, 0x3030, 0x3030, 0x303D,
+    0x303D, 0x3297, 0x3297, 0x3299, 0x3299, 0x1F004, 0x1F004, 0x1F170, 0x1F171, 0x1F17E, 0x1F17F, 0x1F202, 0x1F202,
+    0x1F21A, 0x1F21A, 0x1F22F, 0x1F22F, 0x1F237, 0x1F237, 0x1F30D, 0x1F30F, 0x1F315, 0x1F315, 0x1F31C, 0x1F31C,
+    0x1F321, 0x1F321, 0x1F324, 0x1F32C, 0x1F336, 0x1F336, 0x1F378, 0x1F378, 0x1F37D, 0x1F37D, 0x1F393, 0x1F393,
+    0x1F396, 0x1F397, 0x1F399, 0x1F39B, 0x1F39E, 0x1F39F, 0x1F3A7, 0x1F3A7, 0x1F3AC, 0x1F3AE, 0x1F3C2, 0x1F3C2,
+    0x1F3C4, 0x1F3C4, 0x1F3C6, 0x1F3C6, 0x1F3CA, 0x1F3CE, 0x1F3D4, 0x1F3E0, 0x1F3ED, 0x1F3ED, 0x1F3F3, 0x1F3F3,
+    0x1F3F5, 0x1F3F5, 0x1F3F7, 0x1F3F7, 0x1F408, 0x1F408, 0x1F415, 0x1F415, 0x1F41F, 0x1F41F, 0x1F426, 0x1F426,
+    0x1F43F, 0x1F43F, 0x1F441, 0x1F442, 0x1F446, 0x1F449, 0x1F44D, 0x1F44E, 0x1F453, 0x1F453, 0x1F46A, 0x1F46A,
+    0x1F47D, 0x1F47D, 0x1F4A3, 0x1F4A3, 0x1F4B0, 0x1F4B0, 0x1F4B3, 0x1F4B3, 0x1F4BB, 0x1F4BB, 0x1F4BF, 0x1F4BF,
+    0x1F4CB, 0x1F4CB, 0x1F4DA, 0x1F4DA, 0x1F4DF, 0x1F4DF, 0x1F4E4, 0x1F4E6, 0x1F4EA, 0x1F4ED, 0x1F4F7, 0x1F4F7,
+    0x1F4F9, 0x1F4FB, 0x1F4FD, 0x1F4FD, 0x1F508, 0x1F508, 0x1F50D, 0x1F50D, 0x1F512, 0x1F513, 0x1F549, 0x1F54A,
+    0x1F550, 0x1F567, 0x1F56F, 0x1F570, 0x1F573, 0x1F579, 0x1F587, 0x1F587, 0x1F58A, 0x1F58D, 0x1F590, 0x1F590,
+    0x1F5A5, 0x1F5A5, 0x1F5A8, 0x1F5A8, 0x1F5B1, 0x1F5B2, 0x1F5BC, 0x1F5BC, 0x1F5C2, 0x1F5C4, 0x1F5D1, 0x1F5D3,
+    0x1F5DC, 0x1F5DE, 0x1F5E1, 0x1F5E1, 0x1F5E3, 0x1F5E3, 0x1F5E8, 0x1F5E8, 0x1F5EF, 0x1F5EF, 0x1F5F3, 0x1F5F3,
+    0x1F5FA, 0x1F5FA, 0x1F610, 0x1F610, 0x1F687, 0x1F687, 0x1F68D, 0x1F68D, 0x1F691, 0x1F691, 0x1F694, 0x1F694,
+    0x1F698, 0x1F698, 0x1F6AD, 0x1F6AD, 0x1F6B2, 0x1F6B2, 0x1F6B9, 0x1F6BA, 0x1F6BC, 0x1F6BC, 0x1F6CB, 0x1F6CB,
+    0x1F6CD, 0x1F6CF, 0x1F6E0, 0x1F6E5, 0x1F6E9, 0x1F6E9, 0x1F6F0, 0x1F6F0, 0x1F6F3, 0x1F6F3,
+)
+
+
+def _in_pairs(pairs: tuple, cp: int) -> bool:
+    lo, hi = 0, len(pairs) // 2 - 1
+    while lo <= hi:                                  # the pairs are sorted: a binary search
+        mid = (lo + hi) // 2
+        if cp < pairs[2 * mid]:
+            hi = mid - 1
+        elif cp > pairs[2 * mid + 1]:
+            lo = mid + 1
+        else:
+            return True
+    return False
+
+
+def _shows_as_emoji(c: str) -> bool:
+    return _in_pairs(_EMOJI_PRESENTATION_PAIRS, ord(c))
+
+
+def _emoji_text_default(c: str) -> bool:
+    return _in_pairs(_EMOJI_TEXT_DEFAULT_PAIRS, ord(c))
+
+
+#: scripts whose spelling needs a joiner after a virama (conjuncts: Indic, Sinhala, Myanmar, Khmer). The Arabic script
+#: (Persian and others: ZWNJ between letters) is handled apart. Never Latin, Greek, Cyrillic, CJK, kana or Hangul.
+_VIRAMA_SCRIPTS = frozenset({"DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "ORIYA", "TAMIL", "TELUGU", "KANNADA",
+                             "MALAYALAM", "SINHALA", "MYANMAR", "KHMER"})
+#: Arabic-script letters that join only to the letter BEFORE them: a ZWNJ after one changes nothing, so it is refused
+_ARABIC_RIGHT_JOINING = frozenset(map(chr, (0x0621, 0x0622, 0x0623, 0x0624, 0x0625, 0x0627, 0x0629, 0x062F, 0x0630,
+                                            0x0631, 0x0632, 0x0648, 0x0671, 0x0672, 0x0673, 0x0675, 0x0676, 0x0677,
+                                            *range(0x0688, 0x069A), 0x06C0, *range(0x06C3, 0x06CC), 0x06D2, 0x06D3,
+                                            0x06D5, 0x06EE, 0x06EF)))
+
+
+def _ipv6_in(text: str) -> bool:
+    for m in _IPV6_CANDIDATE_RE.finditer(text):
+        tok = m.group(0).strip("[]()").rstrip(".:,;")
+        if tok.count(":") < 2:
+            continue
+        tok = tok.split("%", 1)[0]
+        try:
+            IPv6Address(tok)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+def _script_of(ch: str) -> str:
+    try:
+        return unicodedata.name(ch).split(" ", 1)[0]
+    except ValueError:
+        return ""
+
+
+def _base_script(text: str, i: int) -> str:
+    """The script of the character at `i`, looking back over combining marks (a vowel sign or virama belongs to its
+    consonant)."""
+    while i >= 0 and unicodedata.category(text[i]) in ("Mn", "Mc"):
+        i -= 1
+    return _script_of(text[i]) if i >= 0 else ""
+
+
+def _is_letter_of(ch: str, script: str) -> bool:
+    return ch.isalpha() and _script_of(ch) == script
+
+
+#: The ZWJ sequences this check accepts: first emoji (past skin tones and U+FE0F) -> the emoji that may follow a ZWJ.
+#: A STRUCTURAL table of the standard (RGI) families, couples, professions, objects, hair, handshakes, gendered
+#: people, flags, animals and "face" sequences; not every RGI sequence is listed (a rare one is refused: a false
+#: refusal, never a hidden bit), and a pair here is a pair of the standard, though the full sequence is not checked
+#: further. Anything else joined by a ZWJ (two faces, a pizza and a burger) is refused.
+_PERSON_BASES = (0x1F468, 0x1F469, 0x1F9D1)
+_ZWJ_AFTER_PERSON = (0x1F468, 0x1F469, 0x1F9D1, 0x1F467, 0x1F466, 0x1F9D2, 0x1F4BB, 0x1F3EB, 0x1F3ED, 0x1F4BC,
+                     0x1F52C, 0x1F3A8, 0x1F680, 0x1F692, 0x1F33E, 0x1F373, 0x1F3A4, 0x1F393, 0x1F527, 0x1F9AF,
+                     0x1F9BC, 0x1F9BD, 0x1F9B0, 0x1F9B1, 0x1F9B2, 0x1F9B3, 0x1F37C, 0x2764, 0x1F48B, 0x1F91D,
+                     0x2695, 0x2696, 0x2708, 0x1F384)
+_GENDERABLE = (0x1F3C3, 0x1F3C4, 0x1F3CA, 0x1F3CB, 0x1F3CC, 0x1F46E, 0x1F46F, 0x1F471, 0x1F473, 0x1F477, 0x1F481,
+               0x1F482, 0x1F486, 0x1F487, 0x1F575, 0x1F645, 0x1F646, 0x1F647, 0x1F64B, 0x1F64D, 0x1F64E, 0x1F6A3,
+               0x1F6B4, 0x1F6B5, 0x1F6B6, 0x1F926, 0x1F935, 0x1F937, 0x1F938, 0x1F939, 0x1F93C, 0x1F93D, 0x1F93E,
+               0x1F9B8, 0x1F9B9, 0x1F9CD, 0x1F9CE, 0x1F9CF, 0x1F9D4, 0x1F9D6, 0x1F9D7, 0x1F9D8, 0x1F9D9, 0x1F9DA,
+               0x1F9DB, 0x1F9DC, 0x1F9DD, 0x1F9DE, 0x1F9DF, 0x26F9, 0x1F470)
+_EMOJI_ZWJ_PAIRS = {
+    **{p: frozenset(_ZWJ_AFTER_PERSON) for p in _PERSON_BASES},
+    **{g: frozenset((0x2640, 0x2642)) for g in _GENDERABLE},
+    # Unicode 15.1 direction sequences: walking, running, kneeling (alone or after the gender sign) and the aids
+    **{d: frozenset((0x2640, 0x2642, 0x27A1)) for d in (0x1F3C3, 0x1F6B6, 0x1F9CE)},
+    0x2640: frozenset((0x27A1,)), 0x2642: frozenset((0x27A1,)),
+    0x1F9AF: frozenset((0x27A1,)), 0x1F9BC: frozenset((0x27A1,)), 0x1F9BD: frozenset((0x27A1,)),
+    0x1F642: frozenset((0x2194, 0x2195)), 0x1F9D2: frozenset((0x1F9D2,)),
+    0x2764: frozenset((0x1F525, 0x1FA79, 0x1F48B, 0x1F468, 0x1F469, 0x1F9D1)),
+    0x1F467: frozenset((0x1F467, 0x1F466)), 0x1F466: frozenset((0x1F466,)),
+    0x1F48B: frozenset(_PERSON_BASES), 0x1F91D: frozenset(_PERSON_BASES),
+    0x1F3F3: frozenset((0x1F308, 0x26A7)), 0x1F3F4: frozenset((0x2620,)), 0x1F43B: frozenset((0x2744,)),
+    0x1F408: frozenset((0x2B1B,)), 0x1F415: frozenset((0x1F9BA,)), 0x1F426: frozenset((0x2B1B, 0x1F525)),
+    0x1F34B: frozenset((0x1F7E9,)), 0x1F344: frozenset((0x1F7EB,)), 0x26D3: frozenset((0x1F4A5,)),
+    0x1F62E: frozenset((0x1F4A8,)), 0x1F635: frozenset((0x1F4AB,)), 0x1F636: frozenset((0x1F32B,)),
+    0x1F441: frozenset((0x1F5E8,)), 0x1FAF1: frozenset((0x1FAF2,)),
+}
+_SKIN_TONES = range(0x1F3FB, 0x1F400)
+#: a character that ends a word in old Malayalam spelling with a chillu (ZWJ after a virama)
+_CHILLU_END = " .,;:!?)]}\"'"
+#: the Tamil ligatures a ZWJ after the virama visibly forms: KA+virama+SSA and SA+virama+RA
+_TAMIL_ZWJ_LIGATURES = ((0x0B95, 0x0BB7), (0x0BB8, 0x0BB0))
+_SINHALA_YA_RA = (0x0DBA, 0x0DBB)
+
+
+def _emoji_zwj_ok(text: str, i: int) -> bool:
+    """A ZWJ at `i` that joins a standard pair of `_EMOJI_ZWJ_PAIRS` (and, when the second is a text-default emoji,
+    that U+FE0F follows it)."""
+    j = i - 1
+    while j >= 0 and (text[j] == _VS16 or ord(text[j]) in _SKIN_TONES):
+        j -= 1
+    nxt = text[i + 1:i + 2]
+    if j < 0 or not nxt or ord(nxt) not in _EMOJI_ZWJ_PAIRS.get(ord(text[j]), ()):
+        return False
+    return _shows_as_emoji(nxt) or text[i + 2:i + 3] == _VS16
+
+
+def _joiner_kind(text: str, i: int) -> Optional[str]:
+    """What the ZWNJ or ZWJ at `i` is: None when it changes nothing (refused: it could only carry a hidden bit), "visible"
+    when it visibly changes how the text is drawn in a way the language needs (not counted toward the cap), "counted"
+    when it is a legitimate choice a writer may make (counted: `_INVISIBLE_MAX` for the whole text).
+    - Emoji (ZWJ only): a standard pair of `_EMOJI_ZWJ_PAIRS` -> "counted".
+    - Tamil, after a virama: ZWJ only, only in the KA+SSA and SA+RA ligatures -> "visible"; any other: None.
+    - Sinhala, after a virama: ZWNJ never; ZWJ before ya or ra (the touching forms) -> "visible"; ZWJ before another
+      Sinhala letter -> "counted".
+    - Malayalam: ZWJ after a virama before a space, the end or closing punctuation (old chillu) -> "visible".
+    - Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Telugu, Kannada, Myanmar, Khmer: after a virama, a letter of the
+      same script follows -> "counted".
+    - Arabic script: ZWNJ (never ZWJ) after a letter that joins forward and before an Arabic letter that can join
+      backwards -> "visible" (it breaks a join the text would otherwise show; Persian uses it all the time).
+    A waw (U+0648) is a right-joining letter: nothing joins after it, so a ZWNJ there changes nothing: refused."""
+    prev, nxt, ch = (text[i - 1] if i else ""), text[i + 1:i + 2], text[i]
+    if not prev:
+        return None
+    if ch == _ZWJ and nxt and (_shows_as_emoji(prev) or prev == _VS16 or ord(prev) in _SKIN_TONES) \
+            and _emoji_zwj_ok(text, i):
+        return "counted"
+    if ch == _ZWJ and nxt == chr(0x09CD) and text[i + 2:i + 3] == chr(0x09AF) and _is_letter_of(prev, "BENGALI"):
+        return "visible"                                  # র‍্য: the ya-phala after ra
+    if unicodedata.combining(prev) == 9:
+        script = _base_script(text, i - 1)
+        if script not in _VIRAMA_SCRIPTS or _script_of(prev) != script:
+            return None
+        if not nxt or nxt in _CHILLU_END:
+            if script != "MALAYALAM":
+                return None
+            return "visible" if ch == _ZWJ else "counted"
+        if not _is_letter_of(nxt, script):
+            return None
+        base = ord(text[i - 2]) if i >= 2 else 0
+        if script == "TAMIL":
+            return "visible" if ch == _ZWJ and (base, ord(nxt)) in _TAMIL_ZWJ_LIGATURES else None
+        if script == "SINHALA":
+            if ch == _ZWNJ:
+                return None
+            return "visible" if ord(nxt) in _SINHALA_YA_RA else "counted"
+        return "counted"
+    j = i - 1
+    while j >= 0 and unicodedata.category(text[j]) == "Mn":
+        j -= 1
+    if ch == _ZWNJ and j >= 0 and nxt and _is_letter_of(text[j], "ARABIC") and text[j] not in _ARABIC_RIGHT_JOINING \
+            and _is_letter_of(nxt, "ARABIC") and nxt != chr(0x0621):
+        return "visible"
+    return None
+
+
+def _hidden_text_refusal(text: str) -> Optional[str]:
+    """Why `text` hides something, or None. Format characters (category Cf: zero-width, bidi overrides, soft hyphen,
+    BOM, the Unicode tag block that can spell a whole sentence invisibly) are refused outright; only ZWNJ and ZWJ
+    stay, and only where `_joiner_kind` says a script or a standard emoji sequence needs them. U+FE0F is accepted
+    only where it changes what is shown: after a text-default emoji (a heart, a sun) or a keycap base; after something
+    that already shows as emoji, or after a symbol, it shows nothing and is refused. The joiners and selectors that are
+    a writer's choice ("counted") share ONE cap, `_INVISIBLE_MAX`; those that visibly change the text in a way the
+    language needs (Persian ZWNJ between joining letters, the Sinhala touching forms, the Tamil ligatures, the old
+    Malayalam chillu) are not counted, so ordinary Persian and Sinhala are never refused for length. Other variation
+    selectors, the combining grapheme joiner, the Hangul, Khmer and Khitan fillers, Mongolian selectors and the blank
+    braille cell are refused; so are unassigned code points that are not emoji of the table (the table, not this
+    Python's Unicode data, decides emoji), control and private-use characters, surrogates, line breaks and any space
+    but U+0020. (Flag emoji built from tag characters are refused too.)"""
+    invisible = 0
+    for i, ch in enumerate(text):
+        cat = unicodedata.category(ch)
+        if ch in _JOINERS:
+            kind = _joiner_kind(text, i)
+            if kind is None:
+                return ("it has an invisible joining character (ZWNJ or ZWJ) that changes nothing on screen, so it is "
+                        "refused: remove it (for example a ZWNJ in Persian after a letter that does not join forward, "
+                        "such as ا د ذ ر ز ژ و, or one between letters of a script that needs none)")
+            if kind == "counted":
+                invisible += 1
+                if invisible > _INVISIBLE_MAX:
+                    return "it has too many invisible joining characters"
+        elif cat == "Cf" or ch in _INVISIBLE or 0xFE00 <= ord(ch) <= 0xFE0E or 0xE0100 <= ord(ch) <= 0xE01EF:
+            return ("it has hidden or direction-changing characters (zero-width, tag or bidi controls); the text "
+                    "must show exactly what it says")
+        elif ch == _VS16:
+            invisible += 1
+            prev = text[i - 1] if i else ""
+            nxt = text[i + 1:i + 2]
+            if invisible > _INVISIBLE_MAX or not prev or not (
+                    _in_pairs(_VS16_BASE_PAIRS, ord(prev)) or (prev in "#*0123456789" and nxt == _KEYCAP)):
+                return "it has a variation selector that is not on an emoji"
+        elif cat == "Cn":
+            if not (_shows_as_emoji(ch) or _emoji_text_default(ch)):
+                return ("it has a character this check does not recognise (unassigned, or newer than the Unicode "
+                        "data of this Python)")
+        elif cat == "Zs" and ch != " ":
+            return "use a normal space (U+0020), not a no-break, ideographic or other special space"
+        elif cat in ("Cc", "Cs", "Co", "Zl", "Zp"):
+            return "the description is one line of plain text (no line breaks, tabs or control characters)"
+    return None
+
+
+#: Scripts that may share a word with Latin, Greek or Cyrillic letters (and digits): Han, kana, Hangul and Thai. Any other
+#: mix in one word (Latin with Canadian syllabics, Georgian, Tifinagh, Runic, Ethiopic, Armenian, Cherokee ...) is refused, as
+#: is a mix of two scripts outside this list (Latin with Greek or Cyrillic, Greek with Cyrillic).
+_FREE_SCRIPTS = frozenset({"CJK", "HIRAGANA", "KATAKANA", "KATAKANA-HIRAGANA", "HANGUL", "THAI", "IDEOGRAPHIC", "KHMER",
+                           "LAO", "MYANMAR"})
+#: Scripts a writer attaches to the END of an English word as a suffix (Facebookൽ, Pythonல், YouTubeपर, YouTubeზე): exactly one
+#: boundary, the Latin run first. An Arabic or Hebrew word may START with a short prefix run before the Latin run (the
+#: article, a one-letter preposition): `_ARABIC_PREFIX_RE`, `_HEBREW_PREFIX_RE`.
+_SUFFIX_SCRIPTS = frozenset({"DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "ORIYA", "TAMIL", "TELUGU", "KANNADA",
+                             "MALAYALAM", "SINHALA", "GEORGIAN", "ETHIOPIC"})
+_ARABIC_PREFIX_RE = re.compile("^(?:[\u0648\u0641\u0628\u0643\u0644]{0,2}\u0627\u0644|\u0644\u0644|[\u0621-\u064a]{1,4}\u0640|[\u0648\u0641\u0628\u0643\u0644]{1,2})$")
+_ETHIOPIC_PREFIX_RE = re.compile("^[\u1260\u1208\u12a8\u12e8]$")        # Amharic prepositions: be, le, ke, ye
+_HEBREW_PREFIX_RE = re.compile("^[\u05d1\u05dc\u05d4\u05d5\u05de\u05db\u05e9]{1,2}$")
+#: letters of an attached script that draw like a Latin letter: refused when they touch a Latin letter (Myanmar wa, Lao wo,
+#: Georgian qar, Ethiopic pharyngeal a)
+_CONFUSABLE_NEXT_TO_LATIN = frozenset(map(chr, (0x101D, 0x0EA7, 0x10E7, 0x12D0)))
+#: letters and digits that NFKC changes and that real text uses: Thai and Lao sara am, Lao ho-no and ho-mo, Armenian ew, the
+#: ordinal signs, the digit superscripts and subscripts, full-width digits, the trade mark sign and the vulgar fractions
+#: (they look nothing like "TM" or "1/2"). NOT the micro sign (it draws exactly like the Greek mu), not enclosed digits,
+#: not the degree-Celsius sign. The Hangul compatibility jamo are exempt apart.
+_NFKC_ALLOWED = frozenset(map(chr, (0x0E33, 0x0EB3, 0x0EDC, 0x0EDD, 0x0587, 0x2116, 0x00AA, 0x00BA, 0x00B2, 0x00B3, 0x00B9,
+                                    0x2070, 0x2122, 0x00BC, 0x00BD, 0x00BE, *range(0x2074, 0x207A),
+                                    *range(0x2080, 0x208A), *range(0xFF10, 0xFF1A))))
+#: characters that draw like an ordinary letter, quote, colon, dash or mark but are not NFKC-changed: Latin small capitals,
+#: IPA look-alikes, clicks, modifier quotes (U+02B9, 02BA, 02CB, 02EE), the modifier colon, primes, the horizontal bar,
+#: the hyphen bullet, the tilde operator, modifier arrows, the sof pasuq and a Latin iota
+_DENIED_LOOKALIKES = frozenset(map(chr, (*range(0x1D00, 0x1D2C), 0xA730, 0xA731, 0x0261, 0x0262, 0x026A, 0x0274, 0x0280,
+                                         0x028F, 0x0299, 0x029C, 0x029F, *range(0x01C0, 0x01C4), 0x02B9, 0x02BA, 0x02CB,
+                                         0x02EE, 0xA789, 0x2032, 0x2033, 0x2015, 0x2043, 0x223C, 0x02C2, 0x02C3, 0x05C3,
+                                         0x0196)))
+_HYPHEN_VARIANTS = frozenset(map(chr, (0x2010, 0x2011, 0x2012)))
+_NOT_A_SCRIPT = frozenset(map(chr, (0x00AA, 0x00BA)))               # ordinal indicators: no script of their own
+_LATIN_VOWELS = frozenset("aeiouAEIOU\u0101\u0113\u012b\u014d\u016b\u0100\u0112\u012a\u014c\u016a")
+_ASCII_NEXT_TO_OTHER_RE = re.compile(r"(?<=[A-Za-z0-9])(?=[^\x00-\x7f])|(?<=[^\x00-\x7f])(?=[A-Za-z0-9])")
+_SARA_AM_RE = re.compile("\u0e4d[\u0e48-\u0e4b]*\u0e32|\u0ecd[\u0ec8-\u0ecb]*\u0eb2")
+_USE_ORDINARY = "it has a character that draws exactly like an ordinary one (a quote, colon, dash or letter): use the ordinary character"
+
+
+def _is_script(ch: str, name: str) -> bool:
+    return ch.isalpha() and _script_of(ch) == name
+
+
+def _modifier_refusal(text: str, i: int) -> Optional[str]:
+    """U+02BC (modifier apostrophe) draws like a typographic apostrophe, U+02BB (okina) like an opening quote: so U+02BC is
+    accepted only between Cyrillic letters (Ukrainian), and U+02BB only between Latin letters or at the start of a word
+    before a vowel (Hawaiian, Uzbek). A writer's choice between them and the ordinary quote stays an inherent limit."""
+    ch = text[i]
+    prev, nxt = (text[i - 1] if i else ""), text[i + 1:i + 2]
+    if ch == chr(0x02BC) and _is_script(prev, "CYRILLIC") and _is_script(nxt, "CYRILLIC"):
+        return None
+    if ch == chr(0x02BB) and (_is_script(prev, "LATIN") and _is_script(nxt, "LATIN")
+                              or (not prev.isalpha() and nxt in _LATIN_VOWELS and nxt)):
+        return None
+    return ("it has a modifier apostrophe where an ordinary apostrophe belongs (U+02BC is for Ukrainian between Cyrillic "
+            "letters, U+02BB for Hawaiian or Uzbek between Latin letters): use the ordinary apostrophe")
+
+
+def _form_refusal(text: str) -> Optional[str]:
+    """Look-alike and encoding tricks. The text must be in normal composed form (NFC). No character may be one that
+    compatibility normalisation (NFKC) changes into something that holds a letter or digit (ligatures, full-width and
+    mathematical letters, Roman numerals, Kangxi radicals, enclosed letters, the micro sign), whatever its category,
+    except the allowed few (`_NFKC_ALLOWED`, the Hangul compatibility jamo, a character followed by U+FE0F, a character
+    that already shows as emoji). `_DENIED_LOOKALIKES` and the hyphen variants U+2010 to U+2012 are refused by name; the
+    two modifier apostrophes only where `_modifier_refusal` allows; Thai and Lao sara am may not be spelled as nikhahit
+    plus a (the composed form draws identically). And a word may hold Latin, Greek or Cyrillic letters of ONE of them,
+    plus only Han, kana, Hangul and Thai letters and digits."""
+    if unicodedata.normalize("NFC", text) != text:
+        return ("the text is not in normal composed form (NFC): type or paste it again as plain text, or normalise it to "
+                "NFC (typical causes: a decomposed accent or Hangul, a Hindi nukta letter or Bengali \u09DF typed in one "
+                "piece, a Tamil two-part vowel typed as one)")
+    if _SARA_AM_RE.search(text):
+        return "the Thai or Lao sara am is spelled in two pieces: write the single composed letter"
+    for i, ch in enumerate(text):
+        if ch in _HYPHEN_VARIANTS:
+            return "it has a hyphen look-alike (U+2010 to U+2012): write a plain hyphen (-)"
+        if ch in _DENIED_LOOKALIKES:
+            return _USE_ORDINARY
+        if ch in (chr(0x02BB), chr(0x02BC)):
+            why = _modifier_refusal(text, i)
+            if why:
+                return why
+            continue
+        if ch == chr(0x00B5):
+            return "the micro sign draws like the Greek mu: use the Greek letter mu or write micro"
+        if ch in _NFKC_ALLOWED or 0x3130 <= ord(ch) <= 0x318F or text[i + 1:i + 2] == _VS16 or _shows_as_emoji(ch):
+            continue
+        folded = unicodedata.normalize("NFKC", ch)
+        if folded != ch and any(c.isalnum() for c in folded):
+            if ch in (chr(0x2103), chr(0x2109)):
+                return "write the temperature as a degree sign and a letter (\u00b0C), not the one-character form"
+            if folded.isdigit():
+                return "write the plain digit (1, 2 ...) instead of the circled, parenthesised or other special digit"
+            return ("it has a character that is a special form of letters or digits (a ligature, a full-width or "
+                    "mathematical letter, a Roman numeral, a Kangxi radical): write it plainly")
+    for i, ch in enumerate(text):
+        near = (text[i - 1] if i else "") + text[i + 1:i + 2]
+        if (ch in _CONFUSABLE_NEXT_TO_LATIN or (unicodedata.category(ch) == "Nd" and not ch.isascii()
+                                                and not 0xFF10 <= ord(ch) <= 0xFF19)) \
+                and any(_is_script(c, "LATIN") for c in near):
+            return ("it has a letter or digit of another script that draws like a Latin one, touching a Latin letter: "
+                    "put a space or hyphen between the English word and the rest, and write digits as 0-9")
+    runs: list = []
+    for ch in text + " ":
+        if ch.isalpha() or unicodedata.category(ch) in ("Mn", "Mc") or ch in _JOINERS:
+            if ch.isalpha() and ch not in _NOT_A_SCRIPT and ch not in (chr(0x02BB), chr(0x02BC)):
+                script = _script_of(ch)
+                if script not in _FREE_SCRIPTS:
+                    if runs and runs[-1][0] == script:
+                        runs[-1][1] += ch
+                    else:
+                        runs.append([script, ch])
+            continue
+        if not _word_runs_ok(runs):
+            return ("a word mixes scripts without a break: put a space or hyphen between the English word and the rest "
+                    "(Han, kana, Hangul, Thai, Khmer, Lao and Burmese may sit beside Latin letters; an Indic, Georgian "
+                    "or Ethiopic suffix, or an Arabic or Hebrew prefix, may touch one)")
+        runs = []
+    return None
+
+
+def _word_runs_ok(runs: list) -> bool:
+    """The non-free letters of one word, as runs of one script each: one run is fine; two are fine only as a Latin word
+    with a suffix of an attached script, or a short Arabic or Hebrew prefix before a Latin word."""
+    if len(runs) <= 1:
+        return True
+    if len(runs) == 2:
+        (a, x), (b, y) = runs
+        if a == "LATIN" and b in _SUFFIX_SCRIPTS:
+            return True
+        if b == "LATIN" and ((a == "ARABIC" and _ARABIC_PREFIX_RE.match(x)) or (a == "HEBREW" and _HEBREW_PREFIX_RE.match(x))
+                         or (a == "ETHIOPIC" and _ETHIOPIC_PREFIX_RE.match(x))):
+            return True
+    return False
+
+
+def description_refusal(text: Any) -> Optional[str]:
+    """Why `text` may NOT be a machine's description, in words the person can act on, or None when it may.
+
+    A PURE, BEST-EFFORT shape check (no I/O, no state): a guard rail, not a proof. The person reads and approves the
+    exact text, which is the real check; this keeps the common spec shapes out and the text honest. The text must be
+    a string of at most `DESCRIPTION_CHARS` code points with a letter in it, no leading or trailing space, no line
+    breaks and NO hidden characters (`_hidden_text_refusal`: the stored string is exactly what the person saw). It is
+    refused when it LOOKS like a spec: digits with a unit (16 GB, 16G, 3.2 GHz, 8 cores, 14-inch, 64-bit), a spelled-out
+    count of hardware (sixteen gigabytes, dual-core, two GPUs), RAM or memory next to a digit, an IPv4 or IPv6 address, a
+    URL, e-mail or host name (`.local`, `.lan`, `localhost`, `.com` ...), a serial, UUID, MAC address, long hex or
+    mixed letter-digit run, a key-looking token, an operating system, a chip, GPU, memory standard or machine model (M4,
+    Ryzen, RTX, i7, A100, MacBook, DDR5, NVMe ...). The word checks run on a copy in NFKD form with accents and joiners
+    dropped, also with runs of single characters joined ("16 G B"), so full-width digits do not slip past. Plain prose
+    passes ("good at testing and front end work; a fast graphics card; always on"). Also refused: text not in NFC
+    (decomposed Korean or Vietnamese, the Kelvin and Ohm signs, reordered accents), any character NFKC changes into
+    something with a letter or digit (ligatures, full-width and mathematical letters, Roman numerals, Kangxi radicals;
+    allowed: Thai and Lao sara am, Lao ho-no and ho-mo, Armenian ew, ordinals, digit super and subscripts, full-width
+    digits, the trade mark sign, the vulgar fractions, anything that shows as emoji; the micro sign is refused), Thai or
+    Lao sara am spelled in two pieces, Latin small capitals, IPA look-alikes, click signs, hyphen variants U+2010 to
+    U+2012, modifier quotes and colons, primes, the horizontal bar and a few more by name, a modifier apostrophe outside
+    its language (U+02BC only between Cyrillic letters, U+02BB only between Latin letters or before a vowel at a word
+    start), a word that mixes scripts (Latin, Greek and Cyrillic with each other or with anything but Han, kana, Hangul,
+    Thai, Khmer, Lao and Burmese, except one Indic, Georgian or Ethiopic suffix after a Latin word, or a short Arabic, Hebrew or
+    one-letter Amharic prefix before one), and a double space. A THIRD copy of the text, with every character NFKC changes turned
+    into a space and a break wherever ASCII touches another script, runs the spec checks too, so a trade mark sign, a
+    fraction, a squared emoji or a CJK particle cannot glue onto a spec word (cost: a device word followed by a particle
+    without a space is refused, like the English rule). Refused on purpose: Burmese wa and Lao wo touching Latin, a
+    Persian plural glued to a Latin word, Hebrew prefix chains of three letters, a ZWNJ between a Latin word and an Indic
+    suffix.
+    RESIDUAL, stated plainly: this is a best-effort guard rail, because the person reads and approves the exact text.
+    What can still pass: a spelled-out number outside the lists, a hyphenated host name, a word written ENTIRELY in
+    look-alike letters of one script (about 5 to 12 bits of choice), the Persian choice between the two forms of yeh and
+    of kaf in a word (about 20 to 30 bits, inherent to the language), a choice among standard emoji look-alike forms (a
+    few bits), and the positions of the counted joiners and selectors in an emoji run (up to the cap of 12). The
+    reviewer's total estimate was about 50 to 60 bits, about 30 once visible Persian and Sinhala joiners stop counting.
+    Also accepted and uncounted by design: an okina U+02BB between Latin letters AND at a word start before a vowel (it draws pixel-identical to
+    an opening quote in Helvetica and Arial, so an English 'always' in curly quotes can carry a bit per quote; Hawaiian and
+    Uzbek need it: an inherent limit like the Persian yeh), kana and Han look-alikes (ト and 卜, カ and 力, ー and 一, へ and ヘ), which no
+    rule can tell apart without banning Japanese. Pixel-identical channels found by rendering (Roman numerals, small
+    capitals, the script g, Kangxi radicals, math digits, hyphen variants) were closed; the person's approval is the
+    real check.
+    Double spaces are refused rather than relying on how the approval sheet shows spaces."""
+    if not isinstance(text, str):
+        return "the description is text"
+    if not text.strip():
+        return "the description is empty: write a sentence on what the machine is good at, or leave it out"
+    if len(text) > DESCRIPTION_CHARS:
+        return f"the description is {len(text)} characters: at most {DESCRIPTION_CHARS}"
+    if text != text.strip():
+        return "the description has a space at its start or end"
+    if "  " in text:
+        return "use one space between words"
+    form = _form_refusal(text)
+    if form:
+        return form
+    hidden = _hidden_text_refusal(text)
+    if hidden:
+        return hidden
+    def stripped(raw: str) -> str:
+        return "".join(ch for ch in unicodedata.normalize("NFKD", raw)
+                       if unicodedata.category(ch) != "Mn" and ch not in _JOINERS and ch != _VS16)
+
+    plain = stripped(text)
+    if not any(ch.isalpha() for ch in plain):
+        return "the description is words: it has no letters"
+    why = "write what the machine is good at in words, not a spec"
+    joined = _SINGLES_RUN_RE.sub(lambda m: re.sub(r"[\s.\-_]+", "", m.group(0)), plain)
+    # a THIRD copy: every character NFKC changes (a trade mark sign, a fraction, a squared emoji, an ordinal) becomes a space,
+    # so it cannot glue onto a spec word and break its word boundary ("Ryzen\u2122 box"); and a word boundary is put
+    # wherever ASCII letters or digits touch other scripts ("M4\u82af\u7247", "Windows\u3067"), like the English rule
+    bare = stripped("".join(" " if unicodedata.normalize("NFKC", ch) != ch else ch for ch in text))
+    bare = _ASCII_NEXT_TO_OTHER_RE.sub(" ", bare)
+    for seen in dict.fromkeys((plain, joined, bare)):
+        if _NUM_UNIT_RE.search(seen) or _WORD_COUNT_RE.search(seen) or _HW_THEN_NUM_RE.search(seen):
+            return f"it has a number with a unit or a count of hardware (like 16 GB, 3 GHz, dual-core): {why}"
+        if _IPV4_RE.search(seen) or _ipv6_in(seen):
+            return f"it looks like an IP address: {why}"
+        if _URL_RE.search(seen) or _EMAIL_RE.search(seen):
+            return f"it looks like a web address or an e-mail address: {why}"
+        if _HOST_RE.search(seen) or _HOST_DEEP_RE.search(seen):
+            return f"it looks like a host name: {why}"
+        if _SERIAL_WORD_RE.search(seen):
+            return f"it names a serial number or device tag: {why}"
+        if _SECRET_RE.search(seen) or _BASE58_RUN_RE.search(seen):
+            return "it looks like a key, token or address: never write a secret here"
+        for m in _MIXED_RUN_RE.finditer(seen):
+            run = m.group(0)
+            if any(c.isdigit() for c in run) and any(c.isalpha() for c in run) \
+                    or (any(c.isupper() for c in run) and any(c.islower() for c in run)):
+                return f"it looks like a key or an id: {why}"
+        shape = _identifier_run_shape(seen)
+        if shape:
+            return f"it looks like {shape}: {why}"
+        if _OS_CASE_FREE_RE.search(seen) or _OS_CAPITAL_RE.search(seen):
+            return ("it names an operating system or platform: say what the work is instead (for example "
+                    "'phone app builds' or 'web front end'), not the system")
+        if _CHIP_WORDS_RE.search(seen) or _DEVICE_CAPITAL_RE.search(seen) or _MAC_MODEL_RE.search(seen) \
+                or _GPU_COUNT_RE.search(seen) or _CORE_I_RE.search(seen) or _APPLE_M_RE.search(seen) \
+                or any(not _MODEL_NO_PROSE_RE.match(m.group(0)) for m in _MODEL_NO_RE.finditer(seen)):
+            return f"it names a chip, graphics card, memory type or machine model: {why}"
+    return None
+
+
+def check_description(text: Any) -> str:
+    """`text` itself when `description_refusal` accepts it, else ValueError carrying the reason. Never changes the
+    text: what the person approved on the sheet is exactly what is sent and stored."""
+    why = description_refusal(text)
+    if why:
+        raise ValueError(f"machine description: {why}")
+    return text
 
 
 def _fingerprint(value: Any) -> str:
@@ -623,7 +1320,8 @@ def _owner(person: Optional[str], owner: Any) -> tuple:
 
 def build_machine(person: Optional[str], machine: str, *, addresses: Any, spec: dict, fingerprint: str,
                  joined_at: str, status: str = "active", retired_at: Optional[str] = None,
-                 holds_root: bool = False, owner: Any = None, kind: Optional[str] = None) -> dict:
+                 holds_root: bool = False, owner: Any = None, kind: Optional[str] = None,
+                 good_at: Optional[str] = None) -> dict:
     """A `/ytypes/machine/` yObj, 1.1.0 (the directory's book-local type). `uuid` is uuid5 of (person, machine), so
     a re-file of the same machine supersedes in place. `addresses` is the machine's own addresses (strings, or
     `{address, status, added_at}` entries; `_machine_address_entries` walls them); never the person's root, which is
@@ -641,7 +1339,12 @@ def build_machine(person: Optional[str], machine: str, *, addresses: Any, spec: 
     old-path key (the first address ever bound to the person), which may be one of the machine's own addresses;
     `kind` is required (`unclassified` until the custodian ticks it); `holds_root` is refused; `fingerprint` may be
     None (the intake's header is a hint and may be absent). `uuid` is still uuid5 of (person, machine), so the
-    copy at the old path and the copy under `/people/` are one machine (`merge_record_copies`)."""
+    copy at the old path and the copy under `/people/` are one machine (`merge_record_copies`).
+
+    1.4.0 (MC1): `good_at`, optional: the machine's free-form description, what it is good at, in the person's own
+    words. Stored as `good_at` because every yObj's envelope already has a `description` (generated: "<m>, a machine
+    of <who>"). Checked by `check_description` (prose only, at most `DESCRIPTION_CHARS`, never a spec) and written only
+    when given, so a record without one is byte for byte a 1.3.0 record."""
     person, department, handle = _owner(person, owner)
     if person is not None:
         _address(person, "person")
@@ -679,6 +1382,8 @@ def build_machine(person: Optional[str], machine: str, *, addresses: Any, spec: 
         yobj["holds_root"] = True
     if retired:
         yobj["retired_at"] = retired
+    if good_at is not None:
+        yobj["good_at"] = check_description(good_at)
     return yobj
 
 
@@ -790,7 +1495,9 @@ def upgrade_machine(record: dict) -> dict:
 
 def build_agent_identity(person: str, machine: str, agent: str, *, address: str, environment: str,
                          responsible: str, created_at: str, status: str = "active",
-                         retired_at: Optional[str] = None, reports_to: Optional[str] = None) -> dict:
+                         retired_at: Optional[str] = None, reports_to: Optional[str] = None,
+                         role: Optional[str] = None, purpose: Optional[str] = None, scope: Optional[dict] = None,
+                         capabilities: Optional[list] = None, commissioned_by: Optional[str] = None) -> dict:
     """A `/ytypes/agent_identity/` yObj. `responsible` must BE the person (O2): an agent under a person's
     machine is that person's to answer for, and no one else's. An agent never has the person's own address.
     `reports_to`, when given, is a prefix-42 address that is not the agent's own; WHICH agent (or the person) it
@@ -822,7 +1529,64 @@ def build_agent_identity(person: str, machine: str, agent: str, *, address: str,
         yobj["reports_to"] = reports_to
     if retired:
         yobj["retired_at"] = retired
+    yobj.update(_commission(role, purpose, scope, capabilities, commissioned_by))
     return yobj
+
+
+def _commission(role: Any, purpose: Any, scope: Any, capabilities: Any, commissioned_by: Any) -> dict:
+    """The five commission fields (1.2.0), all or none, each checked against its closed list; ValueError otherwise.
+    The role fixes which capabilities are possible, an author never also reviews, and a scope is a plan, never a
+    seat: nothing here grants anything (a directory, never a permission)."""
+    given = {k: v for k, v in zip(AGENT_COMMISSION_KEYS, (role, purpose, scope, capabilities, commissioned_by))
+             if v is not None}
+    if not given:
+        return {}
+    missing = [k for k in AGENT_COMMISSION_KEYS if k not in given]
+    if missing:
+        raise ValueError(f"an agent's commission is all of {list(AGENT_COMMISSION_KEYS)} or none; missing {missing}")
+    if role not in AGENT_ROLES:
+        raise ValueError(f"role must be one of {AGENT_ROLES}, got {role!r}")
+    if not isinstance(purpose, str) or not purpose.strip() or purpose != purpose.strip():
+        raise ValueError("purpose is one sentence of text")
+    if len(purpose) > PURPOSE_CHARS or _CONTROL_RE.search(purpose):
+        raise ValueError(f"purpose is at most {PURPOSE_CHARS} characters and has no control characters")
+    if (not isinstance(capabilities, list) or not capabilities
+            or not all(isinstance(c, str) for c in capabilities) or len(set(capabilities)) != len(capabilities)):
+        raise ValueError("capabilities is a non-empty list without repeats")
+    for cap in capabilities:
+        if cap not in AGENT_CAPABILITIES:
+            raise ValueError(f"capability {cap!r} is not on the closed list {AGENT_CAPABILITIES}")
+        if cap not in ROLE_CAPABILITIES[role]:
+            raise ValueError(f"capability {cap!r} is not one a {role!r} may hold ({ROLE_CAPABILITIES[role]})")
+    if set(capabilities) & set(AUTHOR_CAPABILITIES) and set(capabilities) & set(REVIEWER_CAPABILITIES):
+        raise ValueError("an agent that works a codebook (work_codebook, open_pr) never also reviews or lands "
+                         "(review_pr, land_pr): author and approver are different identities")
+    if not isinstance(commissioned_by, str) or not _HANDLE_RE.match(commissioned_by):
+        raise ValueError("commissioned_by is the commissioning person's handle")
+    return {"role": role, "purpose": purpose, "scope": _scope(scope),
+            "capabilities": list(capabilities), "commissioned_by": commissioned_by}
+
+
+def _scope(scope: Any) -> dict:
+    """An agent's scope: namespaces (well-formed paths) and books (uuids) it MAY be seated on. An empty scope is
+    fine (it names no seat). Unknown keys, repeats, more than `SCOPE_LIST_MAX` entries or a malformed entry are
+    refused."""
+    if not isinstance(scope, dict) or set(scope) - {"namespaces", "books"}:
+        raise ValueError("scope is {namespaces?, books?} and nothing else")
+    out: dict = {}
+    for key in ("namespaces", "books"):
+        if key not in scope:
+            continue
+        items = scope[key]
+        if not isinstance(items, list) or len(items) > SCOPE_LIST_MAX or len(set(map(str, items))) != len(items):
+            raise ValueError(f"scope.{key} is a list of at most {SCOPE_LIST_MAX} different entries")
+        for item in items:
+            if key == "namespaces":
+                check_namespace_path(item)                     # the one rule for namespace paths
+            elif not isinstance(item, str) or not _BOOK_UUID_RE.match(item):
+                raise ValueError(f"scope.books entry {item!r} is not a book uuid")
+        out[key] = list(items)
+    return out
 
 
 def machine_session_path(department: str, machine: str, nonce: str) -> str:
@@ -864,6 +1628,46 @@ def build_availability(person: str, *, main: str, updated_at: str) -> dict:
     return yobj
 
 
+def build_machine_capacity(person: str, machine: str, *, budget_5h_tokens: Any, budget_week_tokens: Any,
+                           buffer_percent: Any, set_by: str, approved_at: str) -> dict:
+    """A `/ytypes/machine_capacity/` yObj (MC1): the PERSON's typed token budgets for a machine, one record per
+    machine. Nothing here is a default or a plan's number: the caller passes what the person typed and approved.
+    Budgets are whole tokens (`int`, never a bool, a float or a string), at least 1 and at most `BUDGET_TOKENS_MAX`;
+    the week's budget is at least the 5-hour budget (a week holds 33 windows, so a smaller one is a typo);
+    `buffer_percent` is a whole number from 0 to `BUFFER_PERCENT_MAX`; `set_by` is an ss58 or a directory handle
+    (filing further requires it to be the machine's owner); `approved_at` an ISO time.
+    `uuid` is uuid5 of (person, machine), so a re-file supersedes in place. A cap the machine holds itself to: it grants nothing."""
+    _address(person, "person")
+    check_name(machine)
+    for what, v in (("budget_5h_tokens", budget_5h_tokens), ("budget_week_tokens", budget_week_tokens)):
+        if type(v) is not int or not 1 <= v <= BUDGET_TOKENS_MAX:
+            raise ValueError(f"{what} is a whole number of tokens from 1 to {BUDGET_TOKENS_MAX}, got {v!r}")
+    if budget_week_tokens < budget_5h_tokens:
+        raise ValueError("budget_week_tokens is at least budget_5h_tokens: a week holds many 5-hour windows")
+    if type(buffer_percent) is not int or not 0 <= buffer_percent <= BUFFER_PERCENT_MAX:
+        raise ValueError(f"buffer_percent is a whole number from 0 to {BUFFER_PERCENT_MAX}, got {buffer_percent!r}")
+    if not isinstance(set_by, str) or not (_HANDLE_RE.match(set_by) or (len(set_by) <= SS58_MAX_CHARS
+                                                                        and _ss58_parts(set_by) is not None
+                                                                        and is_ss58(set_by))):
+        raise ValueError(f"set_by is the person's ss58 address or directory handle, got {set_by!r}")
+    _when(approved_at, "approved_at")
+    yobj = _envelope(MACHINE_CAPACITY_YTYPE, "Machine capacity", f"capacity-{machine}", machine,
+                     f"token budgets of {machine}", str(uuid5(_CAPACITY_UUID_NAMESPACE, f"{person}:{machine}")))
+    yobj.update({"person": person, "machine": machine, "budget_5h_tokens": budget_5h_tokens,
+                 "budget_week_tokens": budget_week_tokens, "buffer_percent": buffer_percent, "set_by": set_by,
+                 "approved_at": approved_at})
+    return yobj
+
+
+def machine_capacity_path(person: str, machine: str) -> str:
+    """Beside the machine's record: `.../<person>/machines/<m>/capacity.yobj` (the machine's own folder)."""
+    return f"{person_root(person)}/machines/{check_name(machine)}/capacity.yobj"
+
+
+def people_machine_capacity_path(handle: str, machine: str) -> str:
+    return f"{people_root(handle)}/machines/{check_name(machine)}/capacity.yobj"
+
+
 def _strip(r: dict) -> dict:
     return {k: v for k, v in r.items() if k != "ytype_version"}
 
@@ -886,15 +1690,23 @@ def _rebuilt(record: Any) -> dict:
                                spec=record["spec"], fingerprint=record.get("fingerprint"),
                                joined_at=record["joined_at"], status=record["status"],
                                retired_at=record.get("retired_at"), holds_root=record.get("holds_root", False),
-                               owner=record.get("owner"), kind=record.get("kind"))
+                               owner=record.get("owner"), kind=record.get("kind"),
+                               good_at=record.get("good_at"))
         elif record.get("ytype") == AGENT_IDENTITY_YTYPE:
             out = build_agent_identity(record["person"], record["machine"], record["agent"],
                                        address=record["address"], environment=record["environment"],
                                        responsible=record["responsible"], created_at=record["created_at"],
                                        status=record["status"], retired_at=record.get("retired_at"),
-                                       reports_to=record.get("reports_to"))
+                                       reports_to=record.get("reports_to"),
+                                       **{k: record.get(k) for k in AGENT_COMMISSION_KEYS})
         elif record.get("ytype") == AVAILABILITY_YTYPE:
             out = build_availability(record["person"], main=record["main"], updated_at=record["updated_at"])
+        elif record.get("ytype") == MACHINE_CAPACITY_YTYPE:
+            out = build_machine_capacity(record["person"], record["machine"],
+                                         budget_5h_tokens=record["budget_5h_tokens"],
+                                         budget_week_tokens=record["budget_week_tokens"],
+                                         buffer_percent=record["buffer_percent"], set_by=record["set_by"],
+                                         approved_at=record["approved_at"])
         elif record.get("ytype") == MACHINE_SESSION_YTYPE:
             out = build_machine_session(record["department"], record["machine"], person=record["person"],
                                         address=record["address"], at=record["at"], mode=record["mode"],
@@ -1340,6 +2152,11 @@ BUNDLE_FOLDER = "/machines/pending"
 #: v2 (M1, O16): `addresses` (each `{address, signature}`) replaces v1's `machine_address` + `machine_signature`, and
 #: `holds_root` joins. A v1 bundle (none was ever filed live) is refused: its keys are not these.
 BUNDLE_KEYS = {"person", "machine", "addresses", "holds_root", "spec", "fingerprint", "main", "agents", "nonce"}
+#: MC1: the person's free-form description of the machine (`good_at`, as on the record), present only when they wrote
+#: one. A bundle without it is byte for byte the bundle it always was (so an older reader, and its `bundle_sha256`, are
+#: unchanged); a bundle WITH it is refused by a reader older than MC1 (it checks the key set exactly), so the
+#: archivist moves its pin first.
+BUNDLE_OPTIONAL_KEYS = {"good_at"}
 BUNDLE_ADDRESS_KEYS = {"address", "signature"}
 BUNDLE_AGENT_KEYS = {"agent", "address", "environment", "signature"}
 BUNDLE_AGENT_OPTIONAL_KEYS = {"reports_to"}
@@ -1399,7 +2216,7 @@ def _signature(value: Any, what: str) -> str:
 def build_machine_bundle(person: str, *, machine: str, addresses: Iterable[dict], spec: dict, fingerprint: str,
                         nonce: str, holds_root: bool = False, main: bool = False, agents: Iterable[dict] = (),
                         directory_records: Optional[Iterable[dict]] = None,
-                        at: str = "1970-01-01T00:00:00Z") -> dict:
+                        at: str = "1970-01-01T00:00:00Z", good_at: Optional[str] = None) -> dict:
     """The bundle a person files at `bundle_path(machine)` in their own principal book, walled by the same
     builders that file the directory records: slugs, prefix-42 addresses, the spec allow-list and value
     shapes, the fingerprint shape, environments, responsible = `person`, no machine address the person's root,
@@ -1414,7 +2231,12 @@ def build_machine_bundle(person: str, *, machine: str, addresses: Iterable[dict]
     `directory_records`, when given (the fulfilment ALWAYS gives `directory_records(book, addresses=[person,
     *machine addresses, *agent addresses])`), also runs `check_address_unclaimed` for every machine address and each
     agent. The room, which has no directory, omits it. `nonce` comes from `new_bundle_nonce()` before anything
-    signs; it also keeps the PUBLIC digest from being a guessing oracle. `at` only feeds the builders' time walls."""
+    signs; it also keeps the PUBLIC digest from being a guessing oracle. `at` only feeds the builders' time walls.
+
+    `good_at` (MC1), when given, is the person's free-form description of what the machine is good at, checked by
+    `check_description` (prose only) and carried as the bundle's one optional key; it is NOT among the signed fields,
+    its integrity is `bundle_sha256` over the filed bytes, which the person approves on the sheet. The bundle still
+    carries no OS, model, CPU, memory or disk field: `spec` is what the room sends (`{}`)."""
     _nonce(nonce)
     if type(main) is not bool:
         raise ValueError("main must be a bool")
@@ -1430,7 +2252,7 @@ def build_machine_bundle(person: str, *, machine: str, addresses: Iterable[dict]
         out_addresses.append({"address": e["address"], "signature": e["signature"]})
     machine_addrs = [e["address"] for e in out_addresses]
     new_machine = build_machine(person, machine, addresses=machine_addrs, spec=spec, fingerprint=fingerprint,
-                                joined_at=at, holds_root=holds_root)
+                                joined_at=at, holds_root=holds_root, good_at=good_at)
     if isinstance(agents, (str, bytes, dict)) or agents is None:
         raise ValueError("agents is a list of {agent, address, environment, signature[, reports_to]}")
     records = list(directory_records) if directory_records is not None else None
@@ -1460,8 +2282,11 @@ def build_machine_bundle(person: str, *, machine: str, addresses: Iterable[dict]
             _check_supervision(records, c, extra=[new_machine, *[o for o in candidates if o is not c]])
     by_address = {address_key(c["address"]): o for c, o in zip(candidates, out_agents)}
     out_agents = [by_address[address_key(c["address"])] for c in filing_order(candidates)]   # supervisors first
-    return {"person": person, "machine": machine, "addresses": out_addresses, "holds_root": holds_root,
-            "spec": dict(spec), "fingerprint": fingerprint, "main": main, "agents": out_agents, "nonce": nonce}
+    out = {"person": person, "machine": machine, "addresses": out_addresses, "holds_root": holds_root,
+           "spec": dict(spec), "fingerprint": fingerprint, "main": main, "agents": out_agents, "nonce": nonce}
+    if good_at is not None:
+        out["good_at"] = good_at
+    return out
 
 
 def verify_bundle_signatures(bundle: dict, verify: Verifier) -> bool:
@@ -1513,14 +2338,17 @@ def read_machine_bundle(raw: bytes, *, person: str, machine: str, verify: Option
         doc = json.loads(raw)
     except Exception:  # noqa: BLE001
         return None
-    if not isinstance(doc, dict) or set(doc) != BUNDLE_KEYS or doc.get("person") != person \
-            or doc.get("machine") != machine:
+    if not isinstance(doc, dict) or not BUNDLE_KEYS <= set(doc) <= BUNDLE_KEYS | BUNDLE_OPTIONAL_KEYS \
+            or doc.get("person") != person or doc.get("machine") != machine:
+        return None
+    if "good_at" in doc and not isinstance(doc["good_at"], str):     # a null is not "none": refuse
         return None
     try:
         bundle = build_machine_bundle(doc["person"], machine=doc["machine"], addresses=doc["addresses"],
                                      holds_root=doc["holds_root"], spec=doc["spec"],
                                      fingerprint=doc["fingerprint"], nonce=doc["nonce"], main=doc["main"],
-                                     agents=doc["agents"], directory_records=records)
+                                     agents=doc["agents"], directory_records=records,
+                                     good_at=doc.get("good_at"))
     except (TypeError, ValueError, KeyError):
         return None
     return bundle if verify_bundle_signatures(bundle, verify) else None
@@ -1719,6 +2547,9 @@ def _merge_machine_pair(a: dict, b: dict, findings: Optional[list]) -> dict:
         for k in ("person", "owner"):
             out.pop(k, None)                    # a disagreement is no owner: the ownership walls refuse
         out["owner_disagrees"] = True
+    if a.get("good_at") != b.get("good_at"):
+        note("machine_description_differs")      # display text: with no agreement there is nothing to show
+        out.pop("good_at", None)
     mine, theirs = machine_address_entries(a), machine_address_entries(b)
     seen = {e.get("address"): e for e in theirs}
     entries = []
@@ -1961,6 +2792,75 @@ def file_availability(book: Any, record: dict, *, signer: Any, committed_at: str
         book.file_record(record, path, ytype=AVAILABILITY_YTYPE, signer=signer, anchor=False,
                          committed_at=committed_at)
     return _finish(book, anchor, signer, committed_at)
+
+
+def machine_capacity_paths_of(book: Any, record: dict) -> list:
+    """Every path a capacity record is filed at: beside the machine's record, so the old path, and the `/people/`
+    path too when the machine is handle-owned (1.3.0), old path first."""
+    out = [machine_capacity_path(record["person"], record["machine"])]
+    h = _host_handle(book, record["person"], record["machine"])
+    if h is not None:
+        out.append(people_machine_capacity_path(h, record["machine"]))
+    return out
+
+
+def file_machine_capacity(book: Any, record: dict, *, signer: Any, committed_at: str,
+                          anchor: Any = None) -> Optional[str]:
+    """File a machine's capacity (the person's typed, approved budgets) beside the machine's record and anchor; None
+    when unchanged. The machine must be ACTIVE in the directory; every wall runs again on `record`. A refile with
+    other numbers supersedes the record in place: that IS the new approval. WHO may set it is the caller's question
+    (the custodian's toolbox, on the person's approval; the machine itself never writes the directory). `set_by` must
+    be the machine's owner: the person's address or the machine's owning handle."""
+    if not isinstance(record, dict) or record.get("ytype") != MACHINE_CAPACITY_YTYPE:
+        raise ValueError(f"not a machine_capacity record (ytype {MACHINE_CAPACITY_YTYPE})")
+    record = _rebuilt(record)                       # file what the builder made, never the caller's dict
+    person, machine = record["person"], record["machine"]
+    mrec = _read(book, machine_path(person, machine))
+    if mrec is None or mrec.get("ytype") != MACHINE_YTYPE or mrec.get("status") != "active":
+        raise ValueError(f"{person} has no active machine named {machine!r}")
+    if record["set_by"] not in (person, handle_of_machine(mrec)):
+        raise ValueError(f"set_by is the person who owns the machine ({person} or their handle), "
+                         f"not {record['set_by']!r}")
+    paths = machine_capacity_paths_of(book, record)
+    stale = [p for p in paths if not ((c := _read(book, p)) is not None and _same(c, record))]
+    if not stale:
+        return None
+    _define(book, signer)
+    for path in stale:                              # the old copy first
+        book.file_record(record, path, ytype=MACHINE_CAPACITY_YTYPE, signer=signer, anchor=False,
+                         committed_at=committed_at)
+    return _finish(book, anchor, signer, committed_at)
+
+
+def read_machine_capacity(book: Any, person: str, machine: str) -> Optional[dict]:
+    """The machine's capacity record, or None when there is none or what is filed cannot be trusted: a record that
+    is not exactly what the builder makes, or two copies (old path and `/people/`) that disagree, read as NO capacity,
+    so a machine with doubtful budgets claims no work (fail closed). A leaf whose own person and machine are not the
+    ones asked for, and any machine that is not an ACTIVE machine of the directory, read as none. Read-only."""
+    mrec = _read(book, machine_path(person, machine))
+    if mrec is None or mrec.get("ytype") != MACHINE_YTYPE or mrec.get("status") != "active":
+        return None                                 # budgets of a machine that is not active are not read
+    paths = [machine_capacity_path(person, machine)]
+    h = handle_of_machine(mrec)
+    if h is not None:
+        paths.append(people_machine_capacity_path(h, machine))
+    found = []
+    for p in paths:
+        c = _read(book, p)
+        if c is None:
+            continue
+        try:
+            c = _rebuilt(c)
+        except ValueError:
+            return None
+        if c["person"] != person or c["machine"] != machine:      # another machine's record filed at this path
+            return None
+        if c["set_by"] not in (person, h):                        # a stranger's set_by is not the person's approval
+            return None
+        found.append(c)
+    if not found or any(not _same(found[0], c) for c in found[1:]) or len(found) != len(paths):
+        return None
+    return found[0]
 
 
 def retire_department_machine(book: Any, department: str, machine: str, *, retired_at: str, signer: Any,

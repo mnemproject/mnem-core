@@ -22,10 +22,10 @@ def test_the_vocabulary_is_the_archivists():
 
 def test_the_request_type_did_not_move():
     assert r.REQUEST_YTYPE == "/ytypes/request/"
-    assert r.REQUEST_LOCAL_TYPE["$version"] == "1.23.0"
+    assert r.REQUEST_LOCAL_TYPE["$version"] == "1.24.0"
     digest = hashlib.sha256(json.dumps(r.REQUEST_LOCAL_TYPE, sort_keys=True).encode()).hexdigest()
-    assert digest == "2fea0713a66d1461a1f78d0edd209d6d86d4cbe60151269c05c3f6f1cf6a0a29"
-    assert len(r.REQUEST_KINDS) == 50 and len(set(r.REQUEST_KINDS)) == 50
+    assert digest == "96c3009f97454a308a4a123780f5a92ac931b5070d17b50a09326198f16d5ebf"
+    assert len(r.REQUEST_KINDS) == 51 and len(set(r.REQUEST_KINDS)) == 51
 
 
 def test_build_request_gives_the_archivists_uuids():

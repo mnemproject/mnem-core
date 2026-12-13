@@ -378,7 +378,12 @@ REQUEST_KINDS = ("whitelist_address", "revoke_address", "grant_balance", "create
                  # `revoke_machine_invite`: an active address of the invite's person closes it before use (the
                  # creator's revoke, and the cool-off's cancel from any other address of the person). target =
                  # the invite id; params exactly {invite_id[, reason]}. It only narrows.
-                 "revoke_machine_invite")
+                 "revoke_machine_invite",
+                 # `decline_machine_deposit`: an active address of the invite's person says that ONE deposit made
+                 # through the invite is not theirs. target = the invite id; params exactly {invite_id, address[,
+                 # reason]}, `address` being the depositing address. It names a deposit, not the invite: closing
+                 # the invite would also close the door for a machine that really is the person's. It only narrows.
+                 "decline_machine_deposit")
 
 # Retirement ALIASES — the LEGACY kind name → its NEW fulfilment key.
 # The legacy names were dropped from REQUEST_KINDS in Phase 4 (no new filing accepts them), but the request
@@ -555,9 +560,16 @@ TERMINAL_RESPONSE_STATUSES = ("closed", "rejected")
 #                   headless invite, the confirmation of the joining address, and the revoke or cool-off cancel).
 #                   Non-delegable, so `decision_policy`'s derived x:enum is untouched. Params ride the existing
 #                   `params` object; no property change.
+#   1.23.0 -> 1.24.0 ONE closed-vocabulary change: `kind` gained `decline_machine_deposit` (docs/design/
+#                   admit-this-address.md §4, VA8: "It isn't mine" says which ONE deposit through a machine invite is
+#                   not the person's, without closing the invite). It is MEANT to be non-delegable, but that is the archivist's
+#                   DENY-list (`physical.policy.NON_DELEGABLE_KINDS`; REQUEST_KINDS is imported from here), so a pin
+#                   move that does not add it there makes it delegable (it joins `decision_policy`'s x:enum): the
+#                   archivist MUST add it, with a not-in-x:enum test, in the PR that moves the pin. Params ride the
+#                   existing `params` object; no property change.
 REQUEST_LOCAL_TYPE: dict = {
     "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
-    "$version": "1.23.0",
+    "$version": "1.24.0",
     "$role": "type-definition",
     "name": "request",
     "label": "Request",
@@ -603,7 +615,9 @@ REQUEST_LOCAL_TYPE: dict = {
         "params {namespaces, expires_at, nonce[, machine_kind]}; the link is sealed to the requester, never "
         "written here. `confirm_machine` confirms the address that joined through such an invite: target = the "
         "invite id, params {invite_id, address, confirmer, signature}. `revoke_machine_invite` closes one before "
-        "use: target = the invite id, params {invite_id[, reason]}. All four non-delegable. "
+        "use: target = the invite id, params {invite_id[, reason]}. `decline_machine_deposit` says that one deposit "
+        "through such an invite is not the person's: target = the invite id, params {invite_id, address[, reason]}. "
+        "All five non-delegable. "
         "Permanent governance infrastructure, book-local (no global schema, no YIP)."
     ),
     "kind": "concrete",
@@ -1820,6 +1834,33 @@ def _validate_revoke_machine_invite_params(params: Optional[dict], target: Optio
                          f"{REVOKE_MACHINE_INVITE_REASON_MAX} characters")
 
 
+def _validate_decline_machine_deposit_params(params: Optional[dict], target: Optional[str],
+                                             requester: Optional[str]) -> None:
+    """`decline_machine_deposit`: params exactly `{invite_id, address[, reason]}`, `target` the invite id, `address`
+    the depositing address the requester says is not theirs (never the requester's own: a machine does not decline
+    itself). It names ONE deposit, never the invite. Who may file it (an active address of the invite's person) and
+    whether that address did deposit are the fulfilment's checks."""
+    from .addresses import is_ss58
+    if not isinstance(params, dict):
+        raise ValueError("decline_machine_deposit params is an object {invite_id, address[, reason]}")
+    extra = set(params) - {"invite_id", "address", "reason"}
+    if extra:
+        raise ValueError(f"decline_machine_deposit params has unknown field(s) {sorted(extra)}")
+    if "address" not in params:
+        raise ValueError("decline_machine_deposit params is missing address")
+    inv = _check_invite_id(params.get("invite_id"), "decline_machine_deposit")
+    if target != inv:
+        raise ValueError(f"decline_machine_deposit target must be params.invite_id ({inv!r}), got {target!r}")
+    if not isinstance(params["address"], str) or not is_ss58(params["address"]):
+        raise ValueError("decline_machine_deposit params.address is an ss58 address")
+    if requester is not None and params["address"] == requester:
+        raise ValueError("decline_machine_deposit: a machine does not decline itself (address == requester)")
+    reason = params.get("reason")
+    if reason is not None and (not isinstance(reason, str) or len(reason) > REVOKE_MACHINE_INVITE_REASON_MAX):
+        raise ValueError(f"decline_machine_deposit params.reason is text of at most "
+                         f"{REVOKE_MACHINE_INVITE_REASON_MAX} characters")
+
+
 # `deliver_message` (organization plan D3): the CLOSED pointer shape. The message itself never rides this leaf.
 DELIVER_MESSAGE_PARAM_KEYS = frozenset({"held_id", "held_sha256", "recipient", "sender", "lane"})
 DELIVER_MESSAGE_LANES = ("agent", "email")
@@ -2002,6 +2043,8 @@ def build_request(kind: str, target: str, requester: str, *, created_at: str,
         _validate_confirm_machine_params(params, target, requester)
     if canonical_kind(kind) == "revoke_machine_invite":
         _validate_revoke_machine_invite_params(params, target)
+    if canonical_kind(kind) == "decline_machine_deposit":
+        _validate_decline_machine_deposit_params(params, target, requester)
 
     # A request's uuid is deterministic in (kind, target, requester, amount) so a resubmitted IDENTICAL ask
     # supersedes rather than duplicates — but a DIFFERENT amount (a distinct grant_balance) gets its own uuid

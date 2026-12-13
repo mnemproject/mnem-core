@@ -114,6 +114,7 @@ _TABLE: dict = {
     "sidecars": [
         ("srt", "application/x-subrip", "text"), ("vtt", "text/vtt", "vtt"),
         ("xmp", "application/rdf+xml", "xmp"),
+        ("cube", "text/plain", "text"),        # a colour LUT for the editors: plain text, judged by its bytes like srt
         # what a camera card carries beside the footage: Sony/P2 clip XML, Apple edits, thumbnails, AVCHD indexes
         ("xml", "application/xml", "xml"), ("aae", "application/xml", "plist"), ("thm", "image/jpeg", "jpeg"),
         ("cpi", "application/octet-stream", "avchd"), ("mpl", "application/octet-stream", "avchd"),
@@ -144,7 +145,7 @@ DEFAULT_TYPES: tuple = ("images", "video", "audio", "sidecars", "documents")
 #: Shown to people choosing.
 LABELS: dict = {
     "images": "Images (incl. camera RAW, HEIC)", "video": "Video (mov, mp4, mxf, mts …)",
-    "audio": "Audio (wav, aiff, mp3, flac …)", "sidecars": "Subtitles & sidecars (srt, vtt, xmp, card XML)",
+    "audio": "Audio (wav, aiff, mp3, flac …)", "sidecars": "Subtitles & sidecars (srt, vtt, xmp, cube LUTs, card XML)",
     "documents": "Documents (pdf, docx, odt)", "presentations": "Presentations (pptx, odp)",
     "spreadsheets": "Spreadsheets (xlsx, ods)", "text": "Plain text (txt, md, csv)",
 }
