@@ -53,10 +53,13 @@ def deliverable_enc_key(principal_yobj: Optional[dict], requester_address: str, 
 def deliverable_hybrid_key(principal_yobj: Optional[dict], requester_address: str, *,
                            verify: Callable[[str, bytes, str], bool]) -> Optional[bytes]:
     """The requester's published hybrid (X25519+ML-KEM-1024) public key, 1600 bytes, under the same gate as
-    `deliverable_enc_key`, or None. Only an `enc_keys[]` entry of scheme `x25519+ml-kem-1024` with a
-    well-formed key whose X25519 half EQUALS the principal's `enc_key` counts: a hybrid key for a different
-    X25519 key would not open the identity's v1 grants, and the grant is keyed by `enc_key`."""
-    from .keywrap import ENC_DERIVATION_MLKEM, ENC_KEY_SCHEME_HYBRID, PUB_V2_LEN  # noqa: PLC0415
+    `deliverable_enc_key`, or None. Only an `enc_keys[]` entry of scheme `x25519+ml-kem-1024` derived from the
+    identity's PQ seed (`derivation == pq_seed.ENC_DERIVATION_PQ_SEED`, design PD1) with a well-formed key whose
+    X25519 half EQUALS the principal's `enc_key` counts: a hybrid key for a different X25519 key would not open the
+    identity's v1 grants, and the grant is keyed by `enc_key`. An entry with the old own-seed label
+    (`keywrap.ENC_DERIVATION_MLKEM`) is never a candidate: its keys come from the account's own words (D12)."""
+    from .keywrap import ENC_KEY_SCHEME_HYBRID, PUB_V2_LEN  # noqa: PLC0415
+    from .pq_seed import ENC_DERIVATION_PQ_SEED  # noqa: PLC0415
 
     enc_key = deliverable_enc_key(principal_yobj, requester_address, verify=verify)
     if not enc_key:
@@ -64,13 +67,13 @@ def deliverable_hybrid_key(principal_yobj: Optional[dict], requester_address: st
     entries = principal_yobj.get("enc_keys")
     if not isinstance(entries, list):
         return None
-    # Only an entry derived the way mnem derives it counts (`derivation == ENC_DERIVATION_MLKEM`), and exactly one
+    # Only an entry derived from the PQ seed counts (`derivation == ENC_DERIVATION_PQ_SEED`), and exactly one
     # distinct key may match: a stale or foreign ML-KEM half beside the reader's own X25519 half would seal a v2
-    # grant the reader cannot open, so more than one candidate falls back to v1.
+    # grant the reader cannot open, so more than one candidate falls back to v1 [transition].
     found: set = set()
     for entry in entries:
         if (not isinstance(entry, dict) or entry.get("scheme") != ENC_KEY_SCHEME_HYBRID
-                or entry.get("derivation") != ENC_DERIVATION_MLKEM):
+                or entry.get("derivation") != ENC_DERIVATION_PQ_SEED):
             continue
         try:
             key = bytes.fromhex(str(entry.get("key", "")))
@@ -100,7 +103,7 @@ def deliver_key(book_uuid: str, content_key: bytes, principal_yobj: Optional[dic
     holder of the recipient enc-private recovers the content key. NEVER logs or returns the raw key.
 
     By default (`hybrid=True`, PQ plan F4) the grant is sealed v2 (post-quantum) wherever the requester has
-    published a valid hybrid `enc_keys[]` key, and `schemes[recipient]` records it; a requester with no such
+    published a valid PQ-seed hybrid `enc_keys[]` key (`deliverable_hybrid_key`), and `schemes[recipient]` records it; a requester with no such
     key gets a v1 grant, as before. `hybrid=False` forces v1 (an explicit opt-out)."""
     enc_key = deliverable_enc_key(principal_yobj, requester_address, verify=verify)
     if enc_key is None:
