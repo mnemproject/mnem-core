@@ -321,7 +321,7 @@ def test_two_distinct_pq_seed_entries_never_fall_to_the_old_entry():
     old = {"scheme": ENC_KEY_SCHEME_HYBRID, "key": (x_pub + own_pub[32:]).hex(), "derivation": ENC_DERIVATION_MLKEM}
     p2, addr2 = _principal(x_pub.hex(), [old, pq_entry, second])
     assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
-    with pytest.raises(KeyDeliveryError):
+    with pytest.raises(KeyDeliveryError, match="no single PQ-seed key qualifies"):
         deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
 
 
@@ -377,7 +377,7 @@ def test_hostile_entries_never_raise(label):
     p2["enc_keys"] = hostile                         # set after building: a principal read off chain is not checked
     assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
     if label == FROZEN_LABEL:                        # a PQ-seed-labelled entry, even a junk one: refused, never v1
-        with pytest.raises(KeyDeliveryError):
+        with pytest.raises(KeyDeliveryError, match="no single PQ-seed key qualifies"):
             deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
     else:
         g = deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
@@ -397,7 +397,7 @@ def test_two_distinct_qualifying_entries_give_no_key_and_are_refused():
     second = {**pq_entry, "key": (x_pub + foreign).hex()}                      # same label, another ML-KEM half
     p2, addr2 = _principal(x_pub.hex(), [pq_entry, second])
     assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
-    with pytest.raises(KeyDeliveryError):
+    with pytest.raises(KeyDeliveryError, match="no single PQ-seed key qualifies"):
         deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
     p3, addr3 = _principal(x_pub.hex(), [pq_entry, dict(pq_entry)])           # the same key twice is one key
     assert deliverable_hybrid_key(p3, addr3, verify=_verify) == bytes.fromhex(pq_entry["key"])
@@ -408,7 +408,7 @@ def test_an_entry_whose_x25519_half_is_not_enc_key_is_refused():
     other = derive_pq_identity(os.urandom(32)).x25519_public
     p2, addr2 = _principal(other.hex(), p["enc_keys"])                        # enc_key moved, entry did not
     assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
-    with pytest.raises(KeyDeliveryError):
+    with pytest.raises(KeyDeliveryError, match="no single PQ-seed key qualifies"):
         deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
 
 

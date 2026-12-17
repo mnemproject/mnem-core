@@ -40,8 +40,12 @@ below 0.17.0 is a step of that move rather than a separate feature release.
 
 - Escrow home grant to the PQ seed (post-quantum build plan N1b, design PD1 and PD7 point 2, inventory row E2).
   `EscrowConfig` gains `recovery_hybrid_public` and `EscrowConfig.from_pq_seed(signer, pq_seed)` (the PQ seed's 32-byte
-  mini secret or its 24 words; refuses the signer's own account seed): it keeps only the PQ seed's X25519 public key
-  (the grant map key) and its 1600-byte hybrid public key. `EscrowConfig.home_grant_yobj(home, home_key, existing)`
+  mini secret or its 24 words): it keeps only the PQ seed's X25519 public key (the grant map key) and its 1600-byte
+  hybrid public key. It refuses a PQ seed that is the signer's own account seed by sr25519 PUBLIC KEY (as
+  `pq_seed_enc_key_entry` does) against the signer's `public_key` (bytes or hex, any case, with or without 0x), and
+  by mini secret against its `seed_hex` (any spelling); a signer exposing neither a readable public key
+  nor a seed is refused, never waved through (needs substrate-interface, the chain extra). Not detected, as in
+  `pqbind.PqSigner.from_words`: an account derived from the same words through a `//` path. `EscrowConfig.home_grant_yobj(home, home_key, existing)`
   writes the home grant v2 (`keygrants.add_grant(..., hybrid_public=...)`); the module function `home_grant_yobj`
   takes the same as `hybrid_public=`. New: `recovery_keypair_from_pq_seed` (the 96-byte bundle and the X25519 public,
   recovery side only), `recovery_hybrid_public_from_pq_seed`, `holds_v2_grant`. `open_home_key` and `open_keyring`

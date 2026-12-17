@@ -274,6 +274,33 @@ def holds_v2_grant(grants_yobj: Optional[dict]) -> bool:
     return False
 
 
+def _hex_or_bytes32(value: Any) -> Optional[bytes]:
+    """32 bytes from bytes-like or hex text (any case, optional 0x / 0X, surrounding whitespace), else None."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        b = bytes(value)
+        return b if len(b) == 32 else None
+    if isinstance(value, str):
+        t = value.strip()
+        if t[:2] in ("0x", "0X"):
+            t = t[2:]
+        try:
+            b = bytes.fromhex(t)
+        except ValueError:
+            return None
+        return b if len(b) == 32 else None
+    return None
+
+
+def _signer_seed(signer: Any) -> Optional[bytes]:
+    """The signer's 32-byte sr25519 mini secret (`seed_hex`, in any spelling), or None."""
+    return _hex_or_bytes32(getattr(signer, "seed_hex", None))
+
+
+def _signer_public(signer: Any) -> Optional[bytes]:
+    """The signer's 32-byte sr25519 public key (`public_key`, in any spelling), or None."""
+    return _hex_or_bytes32(getattr(signer, "public_key", None))
+
+
 def home_grant_yobj(home_book_uuid: str, home_key: bytes, recovery_public: bytes,
                     existing: Optional[dict] = None, *, hybrid_public: Optional[bytes] = None) -> dict:
     """The `keygrants` leaf granting the home key to `recovery_public`. Extends an `existing` leaf (a previous
@@ -334,19 +361,36 @@ class EscrowConfig:
     def from_pq_seed(cls, signer: Any, pq_seed, *, custodian: Optional[str] = None) -> "EscrowConfig":
         """The post-quantum config: the home grant goes v2 to the hybrid key of the custodian's PQ seed (its 32-byte
         mini secret or its 24 PQ words; design PD1), never to a key from the account's own words. `signer` still
-        anchors the home book. Refuses a PQ seed that is the signer's own account seed. Only public halves are kept."""
+        anchors the home book. Only public halves are kept.
+
+        Refuses a PQ seed that is the signer's own account seed, by sr25519 PUBLIC KEY (as `pq_seed_enc_key_entry`
+        and `pqbind.PqSigner.from_words` do), so any spelling of the same seed is refused: the PQ seed's sr25519
+        public key must differ from the signer's `public_key` (bytes or hex, any case, with or without 0x), and the
+        PQ mini secret from the signer's `seed_hex` (any spelling; equal mini secrets are equal key pairs). A signer
+        from which neither a public key nor a seed can be read is REFUSED, never waved through. The public-key
+        comparison needs substrate-interface (the chain extra); without it this raises rather than skip the check. Like `from_words`, it does not detect an account
+        derived from the same words through a `//` path (a different key pair)."""
         addr = custodian or getattr(signer, "ss58_address", None)
         if not addr:
             raise ValueError("EscrowConfig.from_pq_seed: the signer has no ss58_address and no custodian given")
-        from .pq_seed import pq_mini_secret
+        from .pq_seed import _sr25519_public, pq_mini_secret
         mini = pq_mini_secret(pq_seed)
-        try:
-            own = seed_of(signer)
-        except ValueError:
-            own = None
-        if own is not None and own == mini:
-            raise ValueError("EscrowConfig.from_pq_seed: the PQ seed is the custodian's own account seed; the "
-                             "home grant needs the SEPARATE PQ seed (design PD1)")
+        own_seed, own_pub = _signer_seed(signer), _signer_public(signer)
+        if own_seed is None and own_pub is None:
+            raise ValueError("EscrowConfig.from_pq_seed: cannot read the signer's public key or seed, so the PQ seed "
+                             "cannot be checked against the custodian's own account; refused")
+        refused = ValueError("EscrowConfig.from_pq_seed: the PQ seed is the custodian's own account seed; the home "
+                             "grant needs the SEPARATE PQ seed (design PD1)")
+        if own_seed is not None and own_seed == mini:
+            raise refused
+        if own_pub is not None:
+            try:
+                pq_pub = _sr25519_public(mini)
+            except ImportError as exc:
+                raise ValueError("EscrowConfig.from_pq_seed needs substrate-interface (the chain extra) to compare "
+                                 "public keys; refused") from exc
+            if pq_pub == own_pub:
+                raise refused
         hybrid = recovery_hybrid_public_from_pq_seed(mini)
         return cls(custodian=addr, signer=signer, recovery_public=hybrid[:KEY_LEN], recovery_hybrid_public=hybrid)
 

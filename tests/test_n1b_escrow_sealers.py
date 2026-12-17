@@ -310,7 +310,7 @@ def test_deliver_key_refuses_and_writes_nothing_when_the_mlkem_seal_fails_for_a_
     v1_priv, v1_pub = derive_recipient_keypair(os.urandom(32))
     existing = keygrants.add_grant(keygrants.empty_grants(BOOK), generate_key(), v1_pub)
     before = json.dumps(existing, sort_keys=True)
-    with pytest.raises(KeyDeliveryError):
+    with pytest.raises(KeyDeliveryError, match="v2 seal failed"):
         deliver_key(BOOK, generate_key(), p, addr, verify=_verify, grants_yobj=existing)
     assert json.dumps(existing, sort_keys=True) == before
     assert ident.x25519_public.hex() not in existing["grants"]
@@ -355,3 +355,93 @@ def test_an_uppercase_enc_key_still_finds_the_hybrid_key():
     old_entry_upper = _pq_entry_raw(ident.public_bundle, derivation=ENC_DERIVATION_MLKEM)
     p, addr = _principal(ident.x25519_public.hex().upper(), [old_entry_upper])   # and in the old tier
     assert deliverable_hybrid_key(p, addr, verify=_verify) == ident.public_bundle
+
+
+# ---- from_pq_seed refuses the account's own seed by PUBLIC KEY, in every spelling (review of #3) -----------------
+
+class _Stub:
+    """A signer exposing only the attributes given (a stand-in for keypairs built in other ways)."""
+    def __init__(self, **attrs):
+        self.ss58_address = "5CustodianStub"
+        for k, v in attrs.items():
+            setattr(self, k, v)
+
+
+def _accounts():
+    sub = pytest.importorskip("substrateinterface")
+    words24 = sub.Keypair.generate_mnemonic(24)
+    words12 = sub.Keypair.generate_mnemonic(12)
+    acct24 = sub.Keypair.create_from_mnemonic(words24, ss58_format=42)
+    acct12 = sub.Keypair.create_from_mnemonic(words12, ss58_format=42)
+    return sub, words24, acct24, words12, acct12
+
+
+def _pub_spellings(pub: bytes):
+    return [pub, bytearray(pub), pub.hex(), "0x" + pub.hex(), "0X" + pub.hex().upper(), pub.hex().upper(),
+            f"  {pub.hex()} "]
+
+
+def test_from_pq_seed_refuses_the_own_seed_in_every_signer_and_seed_spelling():
+    sub, words24, acct24, words12, acct12 = _accounts()
+    seed24, seed12 = bytes(acct24.seed_hex), bytes(acct12.seed_hex)
+    no_seed24 = sub.Keypair.create_from_private_key(acct24.private_key, ss58_address=acct24.ss58_address)
+    no_seed12 = sub.Keypair.create_from_private_key(acct12.private_key, ss58_address=acct12.ss58_address)
+    assert no_seed24.seed_hex is None and no_seed12.seed_hex is None
+    cases = [
+        (no_seed24, words24),                                                # (1) no seed on the signer, own words
+        (no_seed24, seed24),                                                 # (2) the same signer, own mini secret
+        (_Stub(seed_hex="0X" + seed24.hex().upper()), seed24),               # (3) upper-case 0X seed_hex
+        (_Stub(seed_hex="0X" + seed24.hex().upper()), words24),
+        (no_seed12, seed12),                                                 # (5) 12-word account, no seed, own mini
+    ]
+    cases += [(_Stub(public_key=s), words24) for s in _pub_spellings(bytes(acct24.public_key))]   # (4) public key only
+    cases += [(_Stub(public_key=s), seed24) for s in _pub_spellings(bytes(acct24.public_key))]
+    for signer, own in cases:
+        with pytest.raises(ValueError, match="own account seed"):
+            EscrowConfig.from_pq_seed(signer, own)
+
+
+def test_from_pq_seed_accepts_a_separate_pq_seed_with_every_signer_spelling():
+    sub, words24, acct24, words12, acct12 = _accounts()
+    pq_words = sub.Keypair.generate_mnemonic(24)
+    no_seed = sub.Keypair.create_from_private_key(acct24.private_key, ss58_address=acct24.ss58_address)
+    signers = [acct24, acct12, no_seed, _Stub(seed_hex="0X" + bytes(acct24.seed_hex).hex().upper()),
+               _Stub(seed_hex=bytes(acct24.seed_hex))]
+    signers += [_Stub(public_key=s) for s in _pub_spellings(bytes(acct24.public_key))]
+    expected = derive_pq_identity(pq_words).public_bundle
+    for signer in signers:
+        for pq in (pq_words, os.urandom(32)):
+            cfg = EscrowConfig.from_pq_seed(signer, pq)
+            assert len(cfg.recovery_hybrid_public) == 1600
+        assert EscrowConfig.from_pq_seed(signer, pq_words).recovery_hybrid_public == expected
+
+
+@pytest.mark.parametrize("signer", [_Stub(), _Stub(seed_hex=None, public_key=None), _Stub(seed_hex="zz", public_key="x"),
+                                    _Stub(public_key=b"\x01" * 31), _Stub(seed_hex=12345)],
+                         ids=["nothing", "nones", "junk", "short-pub", "int-seed"])
+def test_from_pq_seed_refuses_a_signer_it_cannot_check(signer):
+    with pytest.raises(ValueError, match="cannot read the signer"):
+        EscrowConfig.from_pq_seed(signer, os.urandom(32))
+
+
+# ---- review of #3, non-blocking items ---------------------------------------------------------------------------
+
+def test_holds_v2_grant_reads_the_schemes_map_on_its_own():
+    """A leaf whose `schemes` says v2 for a recipient but whose blobs carry no v2 magic still counts as holding v2."""
+    home_key = generate_key()
+    _, pub = recovery_keypair_from_seed(os.urandom(32))
+    leaf = home_grant_yobj(HOME, home_key, pub)                                   # a v1 blob
+    assert not escrow.holds_v2_grant(leaf)
+    labelled = {**leaf, "schemes": {pub.hex(): WRAP_SCHEME_V2}}
+    assert escrow.holds_v2_grant(labelled)
+    with pytest.raises(EscrowError, match="post-quantum"):
+        home_grant_yobj(HOME, home_key, recovery_keypair_from_seed(os.urandom(32))[1], labelled)
+
+
+@pytest.mark.parametrize("n", [1599, 1601])
+def test_escrow_config_refuses_a_hybrid_key_of_the_wrong_length(n):
+    ident = derive_pq_identity(os.urandom(32))
+    bundle = (ident.public_bundle + b"\x00")[:n]
+    assert bundle[:32] == ident.x25519_public
+    with pytest.raises(ValueError, match="1600-byte"):
+        EscrowConfig(custodian="5C", signer=None, recovery_public=ident.x25519_public, recovery_hybrid_public=bundle)

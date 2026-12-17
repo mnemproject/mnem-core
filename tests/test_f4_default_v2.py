@@ -124,7 +124,7 @@ def test_a_published_hybrid_key_for_another_x25519_key_is_never_used():
     _, pub = _pq_pair(SEED)
     other_priv, other_pub = derive_recipient_keypair(bytes(range(2, 34)))
     p, addr = _principal(other_pub.hex(), [_pq_entry(SEED, enc_key_hex=pub[:32].hex())])
-    with pytest.raises(KeyDeliveryError):        # a PQ-seed entry that does not qualify: refused, never v1 (N1b)
+    with pytest.raises(KeyDeliveryError, match="no single PQ-seed key qualifies"):   # a PQ-seed entry that does not qualify: refused, never v1 (N1b)
         deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
     old_entry = _old_label_reader()[0]["enc_keys"][0]
     p, addr = _principal(other_pub.hex(), [old_entry])                       # an old-label one: ignored, v1

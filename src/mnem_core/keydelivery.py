@@ -165,8 +165,13 @@ def join_keyring_entry(book_uuid: str, channel, content_key: bytes, recipient: d
     """The Packet-2 `keyring` entry sealing `content_key` to a joiner, chosen BY THE JOINER'S ENTRY under the same
     tier and fail-closed rules as `deliver_key`: v2 when `recipient` (the joiner's VERIFIED Packet 1, or any record
     with `enc_key` and `enc_keys[]`) carries a PQ-seed entry, v1 only when it carries none (v2 to an old-label entry
-    [transition], else v1). Raises `KeyDeliveryError` rather than sealing v1 to a PQ-seed joiner. The caller vouches
-    that `recipient` was verified (its signature checked); this function checks shapes only."""
+    [transition], else v1). Raises `KeyDeliveryError` rather than sealing v1 to a PQ-seed joiner.
+
+    THE CALLER MUST HAVE VERIFIED Packet 1 with a signature that COVERS THE HYBRID KEY (JOIN_REQUEST 1.2.0, whose
+    signed claim hashes the 1600-byte entry: the join-packet half of N1b). This function checks shapes only. In a
+    1.1.0 packet only `enc_key` is signed and `enc_keys[]` is NOT, so a relay could strip the PQ-seed entry (and
+    get a v1 seal) or inject one with its own ML-KEM half; never pass an unverified or 1.1.0 `enc_keys[]` here as
+    if it were the joiner's."""
     enc_key = recipient.get("enc_key") if isinstance(recipient, dict) else None
     if not enc_key or not isinstance(enc_key, str):
         raise KeyDeliveryError(f"cannot seal book {book_uuid} key to the joiner: no enc_key in its packet")
