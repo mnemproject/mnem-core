@@ -1,7 +1,7 @@
 """PQ plan F4: new grants are sealed v2 BY DEFAULT wherever the reader has published a hybrid enc_keys[] key.
 
-Invented seeds only. A "hybrid reader" publishes its PQ-seed entry (design PD1, `pq_seed`): delivery accepts only that
-label since mnem-core 0.24.0 (N1). The mutation set in the PR body (default flipped back to v1, scheme tag dropped, combiner
+Invented seeds only. A "hybrid reader" publishes its PQ-seed entry (design PD1, `pq_seed`): delivery prefers that label
+since mnem-core 0.24.0 (N1), with the old own-seed label only as a transition fallback tier (N1c, `test_pq_seed.py`). The mutation set in the PR body (default flipped back to v1, scheme tag dropped, combiner
 inputs dropped) fails these tests."""
 import os
 
@@ -21,13 +21,15 @@ SEED = bytes(range(32))                # invented
 ACCOUNT = b"\x11" * 32                 # an invented account public key (not SEED's), for the own-seed check
 
 
-def derive_recipient_keypair_v2(seed):
-    """The PQ-seed bundle pair (private 96, public 1600): what a hybrid reader publishes since N1."""
+def _pq_pair(seed):
+    """The PQ-seed bundle pair (private 96, public 1600): what a hybrid reader publishes since N1. Named apart from
+    `keywrap.derive_recipient_keypair_v2` (the retired own-seed pair) so the two are never confused."""
     ident = derive_pq_identity(seed)
     return ident.private_bundle, ident.public_bundle
 
 
-def hybrid_enc_key_entry(seed, *, enc_key_hex):
+def _pq_entry(seed, *, enc_key_hex):
+    """The PQ-seed `enc_keys[]` entry (not `keywrap.hybrid_enc_key_entry`, which builds the retired own-seed one)."""
     return pq_seed_enc_key_entry(seed, account_public=ACCOUNT, enc_key_hex=enc_key_hex)
 
 
@@ -48,9 +50,9 @@ def _principal(enc_key_hex, enc_keys=None):
 
 
 def _hybrid_reader():
-    priv, pub = derive_recipient_keypair_v2(SEED)
+    priv, pub = _pq_pair(SEED)
     x_pub = pub[:32].hex()
-    p, addr = _principal(x_pub, [hybrid_enc_key_entry(SEED, enc_key_hex=x_pub)])
+    p, addr = _principal(x_pub, [_pq_entry(SEED, enc_key_hex=x_pub)])
     return p, addr, priv, bytes.fromhex(x_pub)
 
 
@@ -106,9 +108,9 @@ def test_a_v2_blob_swapped_into_a_leaf_recorded_v1_is_refused():
 
 
 def test_a_published_hybrid_key_for_another_x25519_key_is_ignored_and_falls_back_to_v1():
-    _, pub = derive_recipient_keypair_v2(SEED)
+    _, pub = _pq_pair(SEED)
     other_priv, other_pub = derive_recipient_keypair(bytes(range(2, 34)))
-    p, addr = _principal(other_pub.hex(), [hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())])
+    p, addr = _principal(other_pub.hex(), [_pq_entry(SEED, enc_key_hex=pub[:32].hex())])
     g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
     assert wrap_scheme_of(keygrants.grant_for(g, other_pub)) == WRAP_SCHEME_V1
 
@@ -138,7 +140,7 @@ def test_the_recorded_scheme_is_the_frozen_literal_not_just_the_constant():
 # ---- hardening (review of #29) ------------------------------------------------------------------------------
 
 from mnem_core.keydelivery import deliverable_hybrid_key                       # noqa: E402
-from mnem_core.keywrap import ENC_KEY_SCHEME_HYBRID                            # noqa: E402
+from mnem_core.keywrap import ENC_DERIVATION_MLKEM, ENC_KEY_SCHEME_HYBRID      # noqa: E402
 from mnem_core.pq_seed import ENC_DERIVATION_PQ_SEED                            # noqa: E402
 
 
@@ -148,7 +150,7 @@ def _entry_with(x_pub_hex, mlkem_half: bytes, **extra):
 
 
 def test_a_hybrid_entry_with_an_invalid_mlkem_half_yields_a_v1_grant_with_no_label():
-    _, pub = derive_recipient_keypair_v2(SEED)
+    _, pub = _pq_pair(SEED)
     x_pub = pub[:32].hex()
     p, addr = _principal(x_pub, [_entry_with(x_pub, b"\xff" * 1568)])          # right X25519 half, junk ML-KEM half
     assert deliverable_hybrid_key(p, addr, verify=_verify) is not None          # passes the shape gate...
@@ -167,38 +169,41 @@ def test_the_fallback_also_covers_a_writer_without_mlkem(monkeypatch):
 
 
 def test_deliverable_hybrid_key_pins_the_x25519_half_check():
-    _, pub = derive_recipient_keypair_v2(SEED)
+    _, pub = _pq_pair(SEED)
     _, other_pub = derive_recipient_keypair(bytes(range(7, 39)))
-    ok_p, ok_addr = _principal(pub[:32].hex(), [hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())])
+    ok_p, ok_addr = _principal(pub[:32].hex(), [_pq_entry(SEED, enc_key_hex=pub[:32].hex())])
     assert deliverable_hybrid_key(ok_p, ok_addr, verify=_verify) == pub
-    bad_p, bad_addr = _principal(other_pub.hex(), [hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())])
+    bad_p, bad_addr = _principal(other_pub.hex(), [_pq_entry(SEED, enc_key_hex=pub[:32].hex())])
     assert deliverable_hybrid_key(bad_p, bad_addr, verify=_verify) is None       # X25519 half != enc_key
 
 
 @pytest.mark.parametrize("bad", [5, True, "x", {"a": 1}])
 def test_a_non_list_enc_keys_is_none_not_a_crash(bad):
-    _, pub = derive_recipient_keypair_v2(SEED)
+    _, pub = _pq_pair(SEED)
     p, addr = _principal(pub[:32].hex())
     p["enc_keys"] = bad
     assert deliverable_hybrid_key(p, addr, verify=_verify) is None
 
 
 def test_an_entry_without_the_mnem_derivation_is_not_accepted():
-    _, pub = derive_recipient_keypair_v2(SEED)
-    e = hybrid_enc_key_entry(SEED, enc_key_hex=pub[:32].hex())
+    _, pub = _pq_pair(SEED)
+    e = _pq_entry(SEED, enc_key_hex=pub[:32].hex())
     for mutated in ({**e, "derivation": "something-else"}, {k: v for k, v in e.items() if k != "derivation"}):
         p, addr = _principal(pub[:32].hex(), [mutated])
         assert deliverable_hybrid_key(p, addr, verify=_verify) is None
+    # the retired own-seed label is the one other label delivery takes, as the transition fallback tier (N1c)
+    p, addr = _principal(pub[:32].hex(), [{**e, "derivation": ENC_DERIVATION_MLKEM}])
+    assert deliverable_hybrid_key(p, addr, verify=_verify) == pub
 
 
 def test_two_different_hybrid_keys_for_one_x25519_half_fall_back_to_v1():
-    _, pub = derive_recipient_keypair_v2(SEED)
+    _, pub = _pq_pair(SEED)
     x_pub = pub[:32].hex()
-    _, foreign = derive_recipient_keypair_v2(bytes(range(9, 41)))
+    _, foreign = _pq_pair(bytes(range(9, 41)))
     stale = _entry_with(x_pub, foreign[32:])                                  # reader's X25519 + someone else's ML-KEM
-    p, addr = _principal(x_pub, [hybrid_enc_key_entry(SEED, enc_key_hex=x_pub), stale])
+    p, addr = _principal(x_pub, [_pq_entry(SEED, enc_key_hex=x_pub), stale])
     assert deliverable_hybrid_key(p, addr, verify=_verify) is None
     g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
     assert wrap_scheme_of(keygrants.grant_for(g, bytes.fromhex(x_pub))) == WRAP_SCHEME_V1
-    dup, dupaddr = _principal(x_pub, [hybrid_enc_key_entry(SEED, enc_key_hex=x_pub)] * 2)   # same key twice is fine
+    dup, dupaddr = _principal(x_pub, [_pq_entry(SEED, enc_key_hex=x_pub)] * 2)   # same key twice is fine
     assert deliverable_hybrid_key(dup, dupaddr, verify=_verify) == pub

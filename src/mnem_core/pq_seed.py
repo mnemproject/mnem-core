@@ -25,8 +25,9 @@ THE ENTRY. The principal's `enc_keys[]` entry (YIP-0038) for the PQ seed is
      "derivation": "hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1"}
 
 published in the same principal update that sets `enc_key` to the PQ-seed X25519 key, so the entry's X25519 half
-equals `enc_key` by construction. The label is the one PD1 records; `keydelivery.deliverable_hybrid_key` accepts
-ONLY entries carrying it (an entry with the old own-seed label `keywrap.ENC_DERIVATION_MLKEM` is never a candidate).
+equals `enc_key` by construction. The label is the one PD1 records; `keydelivery.deliverable_hybrid_key` prefers
+entries carrying it. An entry with the old own-seed label `keywrap.ENC_DERIVATION_MLKEM` is a TRANSITION fallback
+only (identities that published one before N1), used when no PQ-seed entry qualifies; nothing here builds one.
 
 THE PRIVATE BUNDLE a reader opens v2 grants with is the same 96-byte layout as `keywrap.derive_recipient_keypair_v2`
 (X25519 private 32 || ML-KEM-1024 seed 64), so the existing unwrap code (`keywrap.unwrap_key_scheme`,
@@ -87,19 +88,25 @@ def _normal(words: str) -> str:
 def pq_mini_secret(pq_seed) -> bytes:
     """The 32-byte sr25519 mini secret every PQ-seed key starts from. `pq_seed` is that mini secret already (bytes),
     or the 24 PQ words (str; any whitespace). Anything else is refused: `bytes(n)` of an int would be n zero bytes,
-    a publicly computable seed."""
+    a publicly computable seed. An all-zero 32-byte mini secret is refused too (an unset buffer, never a real seed)."""
     if isinstance(pq_seed, str):
         words = _normal(pq_seed)
         if len(words.split()) != PQ_WORDS:
             raise ValueError(f"the PQ seed must be a separate {PQ_WORDS}-word phrase")
         from .pqbind import mini_secret  # noqa: PLC0415 — needs substrate-interface (the chain extra)
-        return mini_secret(words)
+        return _not_all_zero(bytes(mini_secret(words)))
     if not isinstance(pq_seed, (bytes, bytearray, memoryview)):
         raise TypeError(f"pq_seed must be the 32-byte mini secret or the {PQ_WORDS} words, "
                         f"got {type(pq_seed).__name__}")
     seed = bytes(pq_seed)
     if len(seed) != MINI_SECRET_LEN:
         raise ValueError(f"pq_seed must be the {MINI_SECRET_LEN}-byte sr25519 mini secret, got {len(seed)} bytes")
+    return _not_all_zero(seed)
+
+
+def _not_all_zero(seed: bytes) -> bytes:
+    if seed == bytes(MINI_SECRET_LEN):
+        raise ValueError("pq_seed is all zero bytes: an unset buffer, not a mini secret; derive it from the 24 PQ words")
     return seed
 
 
