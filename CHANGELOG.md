@@ -38,6 +38,34 @@ below 0.17.0 is a step of that move rather than a separate feature release.
   `$version` moves: the entry's shape (principal 3.3.0, `enc_keys[].derivation` is a free-form string) is unchanged;
   the vector carries its own contract header instead (CONTRIBUTING: "things without a marker get one").
 
+<!-- N1b, join packets (build plan N1b, the join-packet half) -->
+- CONTRACT CHANGE, `join_request` `$version` 1.1.0 -> 1.2.0 (Packet 1, post-quantum build plan N1b): a born-native
+  joiner's packet carries `enc_keys` (exactly ONE PQ-seed hybrid entry, `pq_seed.pq_seed_enc_key_entry`, whose X25519
+  half is `enc_key`), and its `self_signature` is over the new `joinpackets.join_claim_msg_v2` = `mnem-join/v2:
+  {deployment}:{address}:{enc_key}:{created_at}:{scheme}:{derivation}:{sha256 of the 1,600-byte key}`. The 1.1.0
+  claim signed only the 32-byte `enc_key`, so a relay could swap the ML-KEM half; now that swap (or stripping or adding
+  the entry) breaks the signature. New `joinpackets.check_join_request` returns the verified entry or raises
+  `JoinPacketError` with a plain reason (no key or signature in the message); `verify_join_request` is its boolean.
+  A packet carrying `enc_keys` is held to 1.2.0 (malformed entry, wrong label, wrong length or an X25519 half other
+  than `enc_key` refuse). A 1.1.0 packet (no `enc_keys`) verifies exactly as before, marked `[transition: ...]` in
+  `join_claim_msg`. `principal_from_join_request` gives a 1.2.0 packet's principal `enc_keys[]`: the entry rebuilt from
+  the VERIFIED values with `added_at` = the signed `created_at`. Frozen vector `contracts/join-request-1.2.0.json`
+  (generator `contracts/make_join_request_1_2_0.py`, refuses to overwrite without `--force`).
+- `ops.join_request` mints born PQ-native: a SEPARATE 24-word PQ seed beside the account words; `enc_key` and the
+  hybrid entry come from it (no longer from the account seed). The PQ words are never printed or logged and are not
+  returned: they go to a key-custody copy (`…-pq-words.json`) and the operator vault (`keys/pq-words.json`, 0600, via
+  `operator_vault.write_pq_words`), or `<dep>/pq-words.json` for a legacy workspace. The backup gate's kinds add
+  `pq_seed`. `post_packet` sends a 1.2.0 packet; a born-native identity whose PQ words are missing or do not give its
+  enc key is refused (never sent without the entry). `--same-key-as` carries a born-native source's PQ words and
+  marker. `ops.register_join` opens Packet 2 with the PQ-seed bundle for a born-native identity and refuses, before
+  any act, a Packet 2 whose keyring holds a non-v2 entry. `join-keys.json` records `enc_derivation` =
+  `hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1` and `pq_native: {since}` for such a mint.
+- `operator_vault`: the born-native marker `identity.json` `pq_native: {since: <ISO instant>}` (`PQ_NATIVE_FIELD`),
+  written ONLY at creation through `init_identity(..., pq_native_since=...)` (refused for an existing record without
+  it; `write_identity` refuses to add, change or drop it); readers `is_pq_native`, `pq_native_since`,
+  `read_pq_native`. Never inferred from `keys/pq-words.json`. `required_backup_kinds(identity)` adds `pq_seed` for a
+  born-native identity, and `is_backed_up` / `require_backed_up` / `record_backup`'s default kinds follow it.
+
 ## 0.23.0 — 2026-12-13
 
 - `machine` 1.4.0 and `machine_capacity` 1.0.0 (machine-agents design, step MC1). Both are BOOK-LOCAL types of the
