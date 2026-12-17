@@ -330,6 +330,39 @@ def unwrap_content_key(grants_yobj: dict, recipient_private: bytes, recipient_pu
 # still resolved as a fallback) will NOT find the bootstrap key — unwrap it with THIS, and use collect-keys
 # only for SUBSEQUENT auto-delivered grants.
 
+def seal_keyring_entry(book_uuid: str, channel, content_key: bytes, enc_key_hex: str, *,
+                       hybrid_public: "bytes | None" = None, book_label: "str | None" = None) -> dict:
+    """Build ONE Packet-2 `keyring` entry: `{bookUUID, channel, book_label, sealed_key_b64, sha256[, scheme]}`, the
+    shape `unwrap_keyring_entry` opens (and `ops/seal-content-key.py::seal_book_key_entry` builds in the archivist).
+    Sealed under the per-book context. With `hybrid_public` (the joiner's 1600-byte hybrid key, whose X25519 half is
+    `enc_key_hex`) the entry is v2 and records `scheme`; without it, v1 with no `scheme` (byte-compatible with before).
+
+    This is the mechanical sealer: it does NOT choose the scheme. A custodian sealing to a joiner goes through
+    `keydelivery.join_keyring_entry`, which picks v2 by the joiner's `enc_keys[]` entry and fails closed for a joiner
+    that carries a PQ-seed entry. The raw key never appears in the entry."""
+    content_key = bytes(content_key)
+    if len(content_key) != 32:
+        raise ValueError(f"content key must be 32 bytes, got {len(content_key)}")
+    recipient = bytes.fromhex(str(enc_key_hex))
+    if len(recipient) != 32:
+        raise ValueError("enc_key_hex must be the joiner's 32-byte X25519 public key")
+    scheme = None
+    if hybrid_public is not None:
+        hybrid_public = bytes(hybrid_public)
+        if len(hybrid_public) != PUB_V2_LEN or hybrid_public[:32] != recipient:
+            raise ValueError("hybrid_public must be the joiner's 1600-byte hybrid key, whose X25519 half is enc_key")
+        sealed = seal_key_to_v2(content_key, hybrid_public, context=_context(book_uuid))
+        scheme = WRAP_SCHEME_V2
+    else:
+        sealed = seal_key_to(content_key, recipient, context=_context(book_uuid))
+    entry = {"bookUUID": book_uuid, "channel": str(channel), "book_label": book_label or book_uuid,
+             "sealed_key_b64": base64.b64encode(sealed).decode("ascii"),
+             "sha256": hashlib.sha256(sealed).hexdigest()}
+    if scheme:
+        entry["scheme"] = scheme
+    return entry
+
+
 def unwrap_keyring_entry(entry: dict, recipient_private: bytes) -> bytes:
     """Recover ONE Packet-2 `keyring` entry's content key. The entry is
     `{bookUUID, channel, [book_label,] sealed_key_b64, sha256}` exactly as
@@ -339,7 +372,8 @@ def unwrap_keyring_entry(entry: dict, recipient_private: bytes) -> bytes:
                            **NOT** the hash of the plaintext key. (Hashing the unwrapped key gives a
                            different digest — a real misread that looks like a wrong-key alarm; it isn't.)
     We verify that checksum first, then AEAD-unwrap under the SAME per-book context, so a tampered or
-    cross-book entry fails loud (`KeyUnwrapError`)."""
+    cross-book entry fails loud (`KeyUnwrapError`). The entry's `scheme` decides the unwrap: absent = v1 (the
+    32-byte key or a 96-byte bundle opens it), `x25519+ml-kem-1024/v2` = v2 (needs the 96-byte bundle)."""
     book_uuid = entry.get("bookUUID") or entry.get("book_uuid")
     if not book_uuid:
         raise KeyUnwrapError("keyring entry has no bookUUID")

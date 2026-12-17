@@ -10,6 +10,11 @@ puts the keyring itself on chain, in TWO levels:
     (`crypto.seal`, ChaCha20-Poly1305) and filed in the home book at `/keyring/escrow/<aa>/<bb>/<book>.yobj`.
   * the home key itself is granted ONCE to the X25519 key DERIVED from the custodian's recovery words (K1,
     `keywrap.derive_recipient_keypair`), as an ordinary `keygrants` leaf at `/keyring/self/<home>.yobj`.
+    From mnem-core 0.24.0 (post-quantum build plan N1b, design PD1/PD7 point 2) the grant goes to the custodian's
+    PQ SEED instead: `EscrowConfig.from_pq_seed` carries the PQ seed's hybrid (X25519 + ML-KEM-1024) public key,
+    and the home grant is written v2 to it (`keygrants.add_grant(..., hybrid_public=...)`). It opens with the
+    PQ-seed bundle (`recovery_keypair_from_pq_seed`); a v1 home grant written before keeps opening as it did.
+    `home_grant_yobj` refuses to add a v1 grant to a leaf that already holds a v2 one (see there).
 
 So either the home key (already on the off-system backup, and it never changes when a book is minted) or the
 custodian's words open the whole keyring. A custodian change files ONE new grant of the home key; no escrow
@@ -34,7 +39,7 @@ from typing import Any, Iterable, Optional
 
 from . import keygrants
 from .crypto import seal, unseal
-from .keywrap import derive_recipient_keypair
+from .keywrap import KEY_LEN, MAGIC_V2, PUB_V2_LEN, WRAP_SCHEME_V2, derive_recipient_keypair
 
 ESCROW_FOLDER = "/keyring/escrow"
 SELF_GRANT_FOLDER = "/keyring/self"
@@ -233,14 +238,64 @@ def seed_of(signer: Any) -> bytes:
     return bytes(s)
 
 
+def recovery_keypair_from_pq_seed(pq_seed) -> "tuple[bytes, bytes]":
+    """(96-byte private bundle, 32-byte X25519 public) of the custodian's PQ seed (its 32-byte mini secret or its 24
+    PQ words): what opens a v2 home grant, and the key the grant map is keyed by. RECOVERY side only (the drill, the
+    restore flow); a mint site holds only the public half (`EscrowConfig.from_pq_seed`)."""
+    from .pq_seed import derive_pq_identity
+    ident = derive_pq_identity(pq_seed)
+    return ident.private_bundle, ident.x25519_public
+
+
+def recovery_hybrid_public_from_pq_seed(pq_seed) -> bytes:
+    """The custodian's PQ-seed hybrid PUBLIC key (1600 bytes: X25519 || ML-KEM-1024). No private half is returned."""
+    from .pq_seed import derive_pq_identity
+    return derive_pq_identity(pq_seed).public_bundle
+
+
+def holds_v2_grant(grants_yobj: Optional[dict]) -> bool:
+    """True when a `keygrants` leaf holds any post-quantum (v2) grant: its `schemes` map records one, or a wrapped
+    key carries the v2 magic (a leaf whose `schemes` a careless writer dropped still counts; a v1 blob matching the
+    magic by chance, about once in 2**32, only errs toward refusing)."""
+    if not isinstance(grants_yobj, dict):
+        return False
+    schemes = grants_yobj.get("schemes")
+    if isinstance(schemes, dict) and WRAP_SCHEME_V2 in schemes.values():
+        return True
+    grants = grants_yobj.get("grants")
+    if not isinstance(grants, dict):
+        return False
+    for wrapped in grants.values():
+        try:
+            if bytes.fromhex(str(wrapped)).startswith(MAGIC_V2):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def home_grant_yobj(home_book_uuid: str, home_key: bytes, recovery_public: bytes,
-                    existing: Optional[dict] = None) -> dict:
-    """The `keygrants` leaf granting the home key to `recovery_public` (the words-derived key). Extends an
-    `existing` leaf (a previous custodian's grant stays until it is retired on purpose)."""
+                    existing: Optional[dict] = None, *, hybrid_public: Optional[bytes] = None) -> dict:
+    """The `keygrants` leaf granting the home key to `recovery_public`. Extends an `existing` leaf (a previous
+    custodian's grant stays until it is retired on purpose), keeping its `schemes` map (`keygrants.add_grant`
+    copies it), so an earlier v2 grant is still read as v2 after the rewrite.
+
+    With `hybrid_public` (the custodian's 1600-byte PQ-seed hybrid key, whose X25519 half is `recovery_public`;
+    `EscrowConfig.from_pq_seed` holds both, so prefer `EscrowConfig.home_grant_yobj`) the grant is sealed v2.
+    Without it the grant is v1, and that is REFUSED when `existing` already holds a v2 grant: the grant map is keyed
+    by the recipient key, so a call site still on `EscrowConfig.from_signer` (an account-seed X25519 key, another map
+    key) would otherwise add a second, v1 home grant beside the post-quantum one, and a harvest of that one grant
+    opens every book key escrowed under the home key (design PD7 point 2). The refusal turns a missed call site into
+    an error."""
     base = existing if existing is not None else keygrants.empty_grants(home_book_uuid)
     if base.get("book_uuid") != home_book_uuid:
         raise ValueError(f"grants leaf is for {base.get('book_uuid')!r}, not the home book {home_book_uuid!r}")
-    return keygrants.add_grant(base, bytes(home_key), bytes(recovery_public))
+    if hybrid_public is None and holds_v2_grant(base):
+        raise EscrowError(
+            f"refused: the home-grant leaf of {home_book_uuid} already holds a post-quantum (v2) grant, and this call "
+            f"would add a v1 (X25519-only) grant of the home key beside it. Build the escrow config with "
+            f"EscrowConfig.from_pq_seed (not from_signer) and write the grant with EscrowConfig.home_grant_yobj.")
+    return keygrants.add_grant(base, bytes(home_key), bytes(recovery_public), hybrid_public=hybrid_public)
 
 
 def open_home_key(grant_yobj: dict, recovery_private: bytes, recovery_public: bytes) -> bytes:
@@ -255,18 +310,51 @@ def open_home_key(grant_yobj: dict, recovery_private: bytes, recovery_public: by
 @dataclass(frozen=True)
 class EscrowConfig:
     """What a minting stack needs to escrow: WHO the custodian is (its principal book is the home), the key
-    that anchors the home book, and the custodian's words-derived X25519 PUBLIC key (for the home grant).
-    Holds no private key: nothing at a mint site can open what it escrows."""
+    that anchors the home book, and the custodian's recovery PUBLIC key (for the home grant): the 32-byte X25519
+    key the grant map is keyed by and, from its PQ seed (`from_pq_seed`), the 1600-byte hybrid key the grant is
+    sealed v2 to. Holds no private key: nothing at a mint site can open what it escrows."""
 
     custodian: str
     signer: Any
     recovery_public: bytes
+    recovery_hybrid_public: Optional[bytes] = None
 
     def __post_init__(self) -> None:
         if not self.custodian:
             raise ValueError("EscrowConfig needs the custodian address")
-        if not isinstance(self.recovery_public, (bytes, bytearray)) or len(self.recovery_public) != 32:
+        if not isinstance(self.recovery_public, (bytes, bytearray)) or len(self.recovery_public) != KEY_LEN:
             raise ValueError("EscrowConfig.recovery_public must be the 32-byte X25519 public key")
+        h = self.recovery_hybrid_public
+        if h is not None and (not isinstance(h, (bytes, bytearray)) or len(h) != PUB_V2_LEN
+                              or bytes(h[:KEY_LEN]) != bytes(self.recovery_public)):
+            raise ValueError("EscrowConfig.recovery_hybrid_public must be the 1600-byte hybrid key whose X25519 "
+                             "half is recovery_public")
+
+    @classmethod
+    def from_pq_seed(cls, signer: Any, pq_seed, *, custodian: Optional[str] = None) -> "EscrowConfig":
+        """The post-quantum config: the home grant goes v2 to the hybrid key of the custodian's PQ seed (its 32-byte
+        mini secret or its 24 PQ words; design PD1), never to a key from the account's own words. `signer` still
+        anchors the home book. Refuses a PQ seed that is the signer's own account seed. Only public halves are kept."""
+        addr = custodian or getattr(signer, "ss58_address", None)
+        if not addr:
+            raise ValueError("EscrowConfig.from_pq_seed: the signer has no ss58_address and no custodian given")
+        from .pq_seed import pq_mini_secret
+        mini = pq_mini_secret(pq_seed)
+        try:
+            own = seed_of(signer)
+        except ValueError:
+            own = None
+        if own is not None and own == mini:
+            raise ValueError("EscrowConfig.from_pq_seed: the PQ seed is the custodian's own account seed; the "
+                             "home grant needs the SEPARATE PQ seed (design PD1)")
+        hybrid = recovery_hybrid_public_from_pq_seed(mini)
+        return cls(custodian=addr, signer=signer, recovery_public=hybrid[:KEY_LEN], recovery_hybrid_public=hybrid)
+
+    def home_grant_yobj(self, home_book_uuid: str, home_key: bytes, existing: Optional[dict] = None) -> dict:
+        """`home_grant_yobj` with this config's keys: v2 when it holds the PQ-seed hybrid key, else v1 (refused onto
+        a leaf that already holds a v2 grant). Call sites should write the home grant through this."""
+        return home_grant_yobj(home_book_uuid, home_key, self.recovery_public, existing,
+                               hybrid_public=self.recovery_hybrid_public)
 
     @classmethod
     def from_signer(cls, signer: Any, *, custodian: Optional[str] = None) -> "EscrowConfig":
@@ -277,7 +365,8 @@ class EscrowConfig:
         return cls(custodian=addr, signer=signer, recovery_public=recovery_public_from_seed(seed_of(signer)))
 
     def __repr__(self) -> str:   # never let a signer's repr wander into a log line
-        return f"EscrowConfig(custodian={self.custodian!r}, recovery_public={self.recovery_public.hex()[:12]}…)"
+        return (f"EscrowConfig(custodian={self.custodian!r}, recovery_public={self.recovery_public.hex()[:12]}…, "
+                f"hybrid={self.recovery_hybrid_public is not None})")
 
 
 # ---- reading it all back ---------------------------------------------------------------------------------
@@ -314,7 +403,9 @@ def open_keyring(book: Any, *, home_book_uuid: str, genesis: str = "", home_key:
                  recovery_private: Optional[bytes] = None,
                  recovery_public: Optional[bytes] = None) -> dict:
     """Open the whole escrowed keyring from a loaded home book. Give EITHER `home_key` (the off-system backup
-    path) OR the words-derived `recovery_private` + `recovery_public` (the recovery-words path). Returns, in memory:
+    path) OR the words-derived `recovery_private` + `recovery_public` (the recovery-words path). A v2 home grant
+    opens with the 96-byte PQ-seed bundle (`recovery_keypair_from_pq_seed`), a v1 one with the 32-byte X25519
+    private key; the grant's recorded scheme decides which. Returns, in memory:
 
         {"home_key": bytes, "keys": {book_uuid: key, …(incl. the home book)}, "secrets": {name: bytes},
          "failed": {book_uuid_or_name: reason}}
@@ -348,6 +439,7 @@ __all__ = [
     "ESCROWED_SECRET_YTYPE", "ESCROW_FOLDER", "EscrowConfig", "EscrowError", "SECRET_FOLDER",
     "SELF_GRANT_FOLDER", "book_of_escrow_path", "escrow_key_yobj", "escrow_leaf_path", "escrow_paths",
     "escrow_secret_yobj", "home_grant_path", "home_grant_yobj", "open_escrowed_key", "open_escrowed_secret",
-    "open_home_key", "open_keyring", "read_escrow", "recovery_keypair_from_seed", "recovery_public_from_seed",
+    "holds_v2_grant", "open_home_key", "open_keyring", "read_escrow", "recovery_hybrid_public_from_pq_seed",
+    "recovery_keypair_from_pq_seed", "recovery_keypair_from_seed", "recovery_public_from_seed",
     "secret_leaf_path", "seed_of",
 ]

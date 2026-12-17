@@ -9,9 +9,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from mnem_core import keygrants
-from mnem_core.keydelivery import deliver_key
+from mnem_core.keydelivery import KeyDeliveryError, deliver_key
 from mnem_core.keywrap import (WRAP_SCHEME_V1, WRAP_SCHEME_V2, KeyUnwrapError, derive_recipient_keypair,
-                               unwrap_key_scheme, wrap_scheme_of)
+                               derive_recipient_keypair_v2, hybrid_enc_key_entry, unwrap_key_scheme, wrap_scheme_of)
 from mnem_core.pq_seed import derive_pq_identity, pq_seed_enc_key_entry
 from mnem_core.principal import _claim_msg, build_principal
 from mnem_core.recipient_keys import bundle_from_pq_seed
@@ -56,6 +56,15 @@ def _hybrid_reader():
     return p, addr, priv, bytes.fromhex(x_pub)
 
 
+def _old_label_reader():
+    """[transition] A reader that published only the retired own-seed entry (no PQ-seed entry): the one kind of
+    hybrid reader that may still be sealed v1 (opt-out, seal error)."""
+    seed = bytes(range(3, 35))
+    priv, pub = derive_recipient_keypair_v2(seed)
+    p, addr = _principal(pub[:32].hex(), [hybrid_enc_key_entry(seed, enc_key_hex=pub[:32].hex())])
+    return p, addr, priv, pub[:32]
+
+
 def _v1_reader():
     x_priv, x_pub = derive_recipient_keypair(bytes(range(1, 33)))
     p, addr = _principal(x_pub.hex())
@@ -80,18 +89,22 @@ def test_reader_without_a_published_key_gets_v1_and_no_scheme_label():
     assert keygrants.unwrap_content_key(g, x_priv, x_pub) == key
 
 
-def test_hybrid_false_is_the_explicit_opt_out_to_v1():
-    p, addr, priv, x_pub = _hybrid_reader()
+def test_hybrid_false_is_the_explicit_opt_out_to_v1_only_without_a_pq_seed_entry():
+    p, addr, priv, x_pub = _old_label_reader()
     g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify, hybrid=False)
     assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V1
     assert x_pub.hex() not in (g.get("schemes") or {})
+    # fail closed (N1b): a reader with a PQ-seed entry is never sealed v1, even with v2 turned off
+    p, addr, priv, x_pub = _hybrid_reader()
+    with pytest.raises(KeyDeliveryError, match="never sealed v1"):
+        deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify, hybrid=False)
 
 
 def test_a_v1_blob_swapped_into_a_leaf_recorded_v2_is_refused():
     p, addr, priv, x_pub = _hybrid_reader()
     key = os.urandom(32)
     v2 = deliver_key(BOOK, key, p, addr, verify=_verify)
-    v1 = deliver_key(BOOK, key, p, addr, verify=_verify, hybrid=False)
+    v1 = keygrants.add_grant(keygrants.empty_grants(BOOK), key, x_pub)       # a v1 blob, built directly
     swapped = {**v2, "grants": {**v2["grants"], x_pub.hex(): v1["grants"][x_pub.hex()]}}   # scheme label stays v2
     assert swapped["schemes"][x_pub.hex()] == WRAP_SCHEME_V2
     with pytest.raises(KeyUnwrapError):
@@ -107,10 +120,14 @@ def test_a_v2_blob_swapped_into_a_leaf_recorded_v1_is_refused():
         keygrants.unwrap_content_key(swapped, priv[:32], x_pub)
 
 
-def test_a_published_hybrid_key_for_another_x25519_key_is_ignored_and_falls_back_to_v1():
+def test_a_published_hybrid_key_for_another_x25519_key_is_never_used():
     _, pub = _pq_pair(SEED)
     other_priv, other_pub = derive_recipient_keypair(bytes(range(2, 34)))
     p, addr = _principal(other_pub.hex(), [_pq_entry(SEED, enc_key_hex=pub[:32].hex())])
+    with pytest.raises(KeyDeliveryError):        # a PQ-seed entry that does not qualify: refused, never v1 (N1b)
+        deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
+    old_entry = _old_label_reader()[0]["enc_keys"][0]
+    p, addr = _principal(other_pub.hex(), [old_entry])                       # an old-label one: ignored, v1
     g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
     assert wrap_scheme_of(keygrants.grant_for(g, other_pub)) == WRAP_SCHEME_V1
 
@@ -149,21 +166,29 @@ def _entry_with(x_pub_hex, mlkem_half: bytes, **extra):
             "derivation": ENC_DERIVATION_PQ_SEED, **extra}
 
 
-def test_a_hybrid_entry_with_an_invalid_mlkem_half_yields_a_v1_grant_with_no_label():
+def test_an_invalid_mlkem_half_is_refused_for_a_pq_seed_entry_and_v1_only_for_an_old_label():
     _, pub = _pq_pair(SEED)
     x_pub = pub[:32].hex()
     p, addr = _principal(x_pub, [_entry_with(x_pub, b"\xff" * 1568)])          # right X25519 half, junk ML-KEM half
     assert deliverable_hybrid_key(p, addr, verify=_verify) is not None          # passes the shape gate...
-    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)             # ...and the fallback saves the delivery
+    with pytest.raises(KeyDeliveryError, match="v2 seal failed"):              # ...and is refused, never v1 (N1b)
+        deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
+    p, addr = _principal(x_pub, [_entry_with(x_pub, b"\xff" * 1568, derivation=ENC_DERIVATION_MLKEM)])
+    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)             # [transition] old label: v1 saves it
     assert wrap_scheme_of(keygrants.grant_for(g, bytes.fromhex(x_pub))) == WRAP_SCHEME_V1
     assert x_pub not in (g.get("schemes") or {})
 
 
-def test_the_fallback_also_covers_a_writer_without_mlkem(monkeypatch):
-    p, addr, priv, x_pub = _hybrid_reader()
+def test_a_writer_without_mlkem_refuses_a_pq_seed_reader_and_seals_v1_only_to_an_old_label_one(monkeypatch):
     def boom(*a, **k):
         raise ImportError("no ML-KEM in this build")
     monkeypatch.setattr(keygrants, "seal_key_to_v2", boom)
+    p, addr, priv, x_pub = _hybrid_reader()
+    existing = keygrants.empty_grants(BOOK)
+    with pytest.raises(KeyDeliveryError, match="not sealed v1"):
+        deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify, grants_yobj=existing)
+    assert existing["grants"] == {}                                           # nothing written
+    p, addr, priv, x_pub = _old_label_reader()
     g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
     assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V1
 
@@ -196,14 +221,14 @@ def test_an_entry_without_the_mnem_derivation_is_not_accepted():
     assert deliverable_hybrid_key(p, addr, verify=_verify) == pub
 
 
-def test_two_different_hybrid_keys_for_one_x25519_half_fall_back_to_v1():
+def test_two_different_hybrid_keys_for_one_x25519_half_are_none_and_refused():
     _, pub = _pq_pair(SEED)
     x_pub = pub[:32].hex()
     _, foreign = _pq_pair(bytes(range(9, 41)))
     stale = _entry_with(x_pub, foreign[32:])                                  # reader's X25519 + someone else's ML-KEM
     p, addr = _principal(x_pub, [_pq_entry(SEED, enc_key_hex=x_pub), stale])
     assert deliverable_hybrid_key(p, addr, verify=_verify) is None
-    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
-    assert wrap_scheme_of(keygrants.grant_for(g, bytes.fromhex(x_pub))) == WRAP_SCHEME_V1
+    with pytest.raises(KeyDeliveryError, match="no single"):                  # PQ-seed reader: refused, never v1
+        deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
     dup, dupaddr = _principal(x_pub, [_pq_entry(SEED, enc_key_hex=x_pub)] * 2)   # same key twice is fine
     assert deliverable_hybrid_key(dup, dupaddr, verify=_verify) == pub
