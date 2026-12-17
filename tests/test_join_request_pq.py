@@ -300,3 +300,217 @@ def test_register_join_is_unchanged_for_an_identity_minted_before(env):
     assert not rj.is_born_native(None, kf)
     from mnem_core.recipient_keys import recipient_private
     assert rj.reader_private(kf, born_native=False, pq_words=None) == recipient_private(kf)
+
+
+# ---- register_join.main: the born-native refusal, end to end (review round 1) ---------------------------------------
+
+class _Stop(Exception):
+    """Raised by the patched reachability probe: the run got PAST the born-native check to the chain-act stage."""
+
+
+@pytest.fixture
+def no_chain(monkeypatch):
+    from mnem_core.mnembook import transport
+
+    def stop(*_a, **_k):
+        raise _Stop()
+    monkeypatch.setattr(transport, "probe_reachable", stop)
+
+
+def _v1_resp(enc_public_hex: str, *, deployment=ARCHIVE) -> dict:
+    sealed = seal_key_to(os.urandom(32), bytes.fromhex(enc_public_hex), context=keygrants._context(BOOK))
+    return {"status": "accepted", "deployment": deployment, "principal_channel": 7, "rpc": "ws://127.0.0.1:9",
+            "keyring": [{"bookUUID": BOOK, "channel": 7, "scheme": WRAP_SCHEME_V1,
+                         "sealed_key_b64": base64.b64encode(sealed).decode(),
+                         "sha256": hashlib.sha256(sealed).hexdigest()}]}
+
+
+def _write_dep_packet(env, resp):
+    with open(os.path.join(env["dep"], "join-response.json"), "w", encoding="utf-8") as f:
+        json.dump(resp, f)
+
+
+def _run_rj(argv, capsys):
+    try:
+        rc = rj.main(argv)
+    except _Stop:
+        rc = "chain"
+    except SystemExit as e:
+        rc = e
+    out = capsys.readouterr()
+    return rc, out.out + out.err
+
+
+def test_register_join_main_refuses_a_v1_packet2_for_a_born_native_joiner(env, capsys, caplog, no_chain):
+    """RED with the refusal removed (`if born_native: refuse_v1_keyring(resp)` -> `if False:`, or `born_native =
+    False`): `unwrap_join_keyring` opens a v1 entry with the 96-byte PQ bundle too, so the run would go on to
+    `# registering` and the chain act."""
+    _mint(env, capsys, caplog)
+    keys = ov.read_join_keys(env["vault"], ARCHIVE, _seat(env)["identity"])
+    _write_dep_packet(env, _v1_resp(keys["enc_public_hex"]))
+    rc, out = _run_rj(["--dep", env["dep"], "--vault", env["vault"], "--dry-run"], capsys)
+    assert isinstance(rc, SystemExit) and "post-quantum (v2)" in str(rc)
+    assert "# registering" not in out
+
+
+def test_register_join_main_stores_nothing_for_a_refused_v1_packet2(env, capsys, caplog, no_chain):
+    """Not under --dry-run either: the refusal comes BEFORE Packet 2 is archived in the vault, so a re-run never
+    reads a refused packet back from `ctx.state`."""
+    _mint(env, capsys, caplog)
+    seat = _seat(env)
+    keys = ov.read_join_keys(env["vault"], ARCHIVE, seat["identity"])
+    _write_dep_packet(env, _v1_resp(keys["enc_public_hex"]))
+    rc, out = _run_rj(["--dep", env["dep"], "--vault", env["vault"]], capsys)
+    assert isinstance(rc, SystemExit) and "# registering" not in out
+    assert ov.read_state(env["vault"], ARCHIVE, seat["identity"], "join-response.json") is None
+
+
+def test_register_join_main_refuses_from_the_vault_too(env, capsys, caplog, no_chain):
+    """The vault-bound (ctx) path: Packet 2 stored by --poll, no DEP workspace."""
+    _mint(env, capsys, caplog)
+    seat = _seat(env)
+    keys = ov.read_join_keys(env["vault"], ARCHIVE, seat["identity"])
+    ov.write_state(env["vault"], ARCHIVE, seat["identity"], "join-response.json", _v1_resp(keys["enc_public_hex"]))
+    rc, out = _run_rj(["--vault", env["vault"], "--deployment", ARCHIVE, "--identity", seat["identity"],
+                       "--dry-run"], capsys)
+    assert isinstance(rc, SystemExit) and "post-quantum (v2)" in str(rc)
+    assert "# registering" not in out
+
+
+def test_register_join_main_refuses_without_the_pq_words(env, capsys, caplog, no_chain):
+    """A v2 Packet 2, but the PQ words are gone: refused before any act and before anything is stored."""
+    _mint(env, capsys, caplog)
+    seat = _seat(env)
+    keys = ov.read_join_keys(env["vault"], ARCHIVE, seat["identity"])
+    words = ov.read_pq_words(env["vault"], ARCHIVE, seat["identity"])["pq_mnemonic"]
+    resp = {**_v1_resp(keys["enc_public_hex"]),
+            "keyring": [_v2_entry(os.urandom(32), derive_pq_identity(words).public_bundle)]}
+    _write_dep_packet(env, resp)
+    os.remove(os.path.join(ov.keys_dir(env["vault"], ARCHIVE, seat["identity"]), ov.PQ_WORDS_NAME))
+    rc, out = _run_rj(["--dep", env["dep"], "--vault", env["vault"]], capsys)
+    assert isinstance(rc, SystemExit) and "PQ words" in str(rc) and "# registering" not in out
+    assert ov.read_state(env["vault"], ARCHIVE, seat["identity"], "join-response.json") is None
+
+
+def test_register_join_main_goes_on_for_a_born_native_v2_packet2(env, capsys, caplog, no_chain):
+    _mint(env, capsys, caplog)
+    seat = _seat(env)
+    keys = ov.read_join_keys(env["vault"], ARCHIVE, seat["identity"])
+    words = ov.read_pq_words(env["vault"], ARCHIVE, seat["identity"])["pq_mnemonic"]
+    _write_dep_packet(env, {**_v1_resp(keys["enc_public_hex"]),
+                            "keyring": [_v2_entry(os.urandom(32), derive_pq_identity(words).public_bundle)]})
+    rc, out = _run_rj(["--dep", env["dep"], "--vault", env["vault"], "--dry-run"], capsys)
+    assert rc == "chain" and "# registering" in out
+
+
+def _legacy_identity_with_pq_words(env):
+    """An identity minted before N1b (enc key from its account words) that later got PQ words for a bind."""
+    mnemonic = Keypair.generate_mnemonic(24)
+    kp = Keypair.create_from_mnemonic(mnemonic)
+    priv, pub = derive_recipient_keypair(bytes(kp.seed_hex))
+    ident = ov.init_identity(env["vault"], ARCHIVE, label="bound", ss58=kp.ss58_address, enc_public_hex=pub.hex())
+    ov.write_join_keys(env["vault"], ARCHIVE, ident, {
+        "name": ARCHIVE, "sr25519_address": kp.ss58_address, "sr25519_mnemonic": mnemonic,
+        "enc_public_hex": pub.hex(), "enc_private_hex": priv.hex(),
+        "enc_derivation": "hkdf-sha256(sr25519-mini-secret)/mnem-enc-x25519/v1", "profile": {}})
+    ov.write_pq_words(env["vault"], ARCHIVE, ident, Keypair.generate_mnemonic(24), for_address=kp.ss58_address)
+    return ident, pub.hex()
+
+
+def test_register_join_main_still_registers_a_v1_packet2_for_a_bound_legacy_identity(env, capsys, no_chain):
+    """A bound operator identity that merely has pq-words.json is NOT born-native: its v1 Packet 2 goes on."""
+    ident, enc_pub = _legacy_identity_with_pq_words(env)
+    ov.write_state(env["vault"], ARCHIVE, ident, "join-response.json", _v1_resp(enc_pub))
+    rc, out = _run_rj(["--vault", env["vault"], "--deployment", ARCHIVE, "--identity", ident, "--dry-run"], capsys)
+    assert rc == "chain" and "# registering" in out
+
+
+def test_is_born_native_reads_the_ctx_marker_never_the_pq_words(env, capsys, caplog):
+    legacy, _ = _legacy_identity_with_pq_words(env)
+    lctx = ov.OperatorContext(root=env["vault"], deployment=ARCHIVE, identity=legacy,
+                              identity_json=ov.read_identity(env["vault"], ARCHIVE, legacy))
+    assert not rj.is_born_native(lctx, ov.read_join_keys(env["vault"], ARCHIVE, legacy))
+    _mint(env, capsys, caplog)
+    native = _seat(env)["identity"]
+    nctx = ov.OperatorContext(root=env["vault"], deployment=ARCHIVE, identity=native,
+                              identity_json=ov.read_identity(env["vault"], ARCHIVE, native))
+    assert rj.is_born_native(nctx, {})                     # the marker alone decides, keys without a label
+    assert not rj.is_born_native(None, {})
+
+
+# ---- the mint's own fail-closed check, --same-key-as, record_backup defaults ---------------------------------------
+
+def test_mint_rolls_back_when_the_sink_does_not_keep_the_pq_words(env, capsys, caplog, monkeypatch):
+    monkeypatch.setattr(jr, "_record_pq_words", lambda *a, **k: None)
+    with pytest.raises(SystemExit, match="did not keep"):
+        jr.main(["--name", ARCHIVE, "--dep", env["dep"], "--vault", env["vault"], "--identity", "joiner"])
+    assert _custody_files(env) == []
+    deps = ov.list_deployments(env["vault"]) if os.path.isdir(env["vault"]) else []
+    assert all(ov.list_identities(env["vault"], d) == [] for d in deps)
+    left = os.listdir(env["dep"]) if os.path.isdir(env["dep"]) else []
+    assert not {"join-keys.json", "seat.json", jr.PQ_WORDS_WORKSPACE_NAME, jr.PENDING_NAME} & set(left)
+
+
+def test_same_key_as_carries_a_born_native_source(env, capsys, caplog, tmp_path):
+    _mint(env, capsys, caplog)
+    _mint(env, capsys, caplog, "--confirm-backup", "offline USB")
+    src = _seat(env)["identity"]
+    src_since = ov.read_pq_native(env["vault"], ARCHIVE, src)["since"]
+    words = ov.read_pq_words(env["vault"], ARCHIVE, src)["pq_mnemonic"]
+    dep2 = str(tmp_path / "ws2")
+    rc = jr.main(["--name", "second-archive", "--dep", dep2, "--vault", env["vault"],
+                  "--same-key-as", f"{ARCHIVE}/{src}"])
+    printed = capsys.readouterr()
+    assert rc == 0
+    tgt = jr.vcli.read_workspace_seat(dep2)["identity"]
+    assert ov.read_pq_native(env["vault"], "second-archive", tgt) == {"since": src_since}
+    assert ov.read_pq_words(env["vault"], "second-archive", tgt)["pq_mnemonic"] == words
+    pq_file = os.path.join(ov.keys_dir(env["vault"], "second-archive", tgt), ov.PQ_WORDS_NAME)
+    assert stat.S_IMODE(os.stat(pq_file).st_mode) == 0o600
+    acks = ov.read_identity(env["vault"], "second-archive", tgt)["backed_up"]
+    assert ov.PQ_SEED_BACKUP_KIND in acks[-1]["kinds"]
+    assert not _words_leaked(printed.out + printed.err, words)
+
+
+def test_same_key_as_refuses_a_born_native_source_backed_up_without_its_pq_seed(env, capsys, caplog, tmp_path):
+    _mint(env, capsys, caplog)
+    src = _seat(env)["identity"]
+    ov.record_backup(env["vault"], ARCHIVE, src, where="usb", kinds=ov.REQUIRED_BACKUP_KINDS)   # two kinds only
+    with pytest.raises(SystemExit):
+        jr.main(["--name", "second-archive", "--dep", str(tmp_path / "ws2"), "--vault", env["vault"],
+                 "--same-key-as", f"{ARCHIVE}/{src}"])
+    assert "second-archive" not in ov.list_deployments(env["vault"]) or \
+        ov.list_identities(env["vault"], "second-archive") == []
+
+
+def test_record_backup_defaults_to_the_identitys_required_kinds(env, capsys, caplog):
+    _mint(env, capsys, caplog)
+    native = _seat(env)["identity"]
+    assert ov.record_backup(env["vault"], ARCHIVE, native, where="usb")["kinds"] == \
+        ["sr25519_seed", "x25519_enc_key", "pq_seed"]
+    legacy, _ = _legacy_identity_with_pq_words(env)
+    assert ov.record_backup(env["vault"], ARCHIVE, legacy, where="usb")["kinds"] == list(ov.REQUIRED_BACKUP_KINDS)
+
+
+def test_not_backed_up_names_the_pq_words_for_a_born_native_identity(env, capsys, caplog):
+    _mint(env, capsys, caplog)
+    native = _seat(env)["identity"]
+    ctx = ov.OperatorContext(root=env["vault"], deployment=ARCHIVE, identity=native,
+                             identity_json=ov.read_identity(env["vault"], ARCHIVE, native))
+    with pytest.raises(ov.NotBackedUp) as native_err:
+        ov.require_backed_up(ctx)
+    msg = str(native_err.value)
+    assert "separate 24-word PQ words" in msg and "only source of its current enc key" in msg
+    assert "Back the keys and the PQ words up" in msg
+    legacy, _ = _legacy_identity_with_pq_words(env)
+    lctx = ov.OperatorContext(root=env["vault"], deployment=ARCHIVE, identity=legacy,
+                              identity_json=ov.read_identity(env["vault"], ARCHIVE, legacy))
+    with pytest.raises(ov.NotBackedUp) as e:
+        ov.require_backed_up(lctx)
+    assert "PQ words" not in str(e.value)
+
+
+def test_join_request_type_names_the_intake_first_upgrade_order():
+    import inspect
+    from mnem_core import joinpackets
+    assert "INTAKE must run this version before" in inspect.getsource(joinpackets)

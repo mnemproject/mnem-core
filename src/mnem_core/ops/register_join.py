@@ -642,6 +642,16 @@ def main(argv=None) -> int:
                        intake_url=None if intake_checked else (args.intake_url or receipt_url),
                        explicit_intake=bool(args.intake_url), vault_root=vcli.resolve_root(args))
 
+    # BORN-NATIVE, checked BEFORE ANY ACT AND BEFORE ANYTHING IS STORED: the chain act below signs, and the
+    # archiving just below files Packet 2 in the vault (where a re-run would read it back from `ctx.state`). So a
+    # Packet 2 with a v1 keyring entry, or missing / wrong PQ words, leaves no half-registered seat and no stored
+    # packet. `keygrants.unwrap_join_keyring` would open a v1 entry with the 96-byte PQ bundle too, so this check is
+    # the ONLY thing standing between a born-native joiner and v1-sealed keys.
+    born_native = is_born_native(ctx, kf)
+    if born_native:
+        refuse_v1_keyring(resp)
+    recipient_key = reader_private(kf, born_native=born_native, pq_words=pq_words_for(ctx, dep))
+
     # ARCHIVE Packet 2 into the vault — AFTER the acceptance check and NEVER under --dry-run. Both walls
     # matter for the same reason: `write_state` relocates the packet's `relay_token` into
     # `keys/relay.token`, and that file refuses to be overwritten by a DIFFERENT token (deliberately — the
@@ -668,12 +678,6 @@ def main(argv=None) -> int:
     media = resp.get("media", "")
     index = args.index or _default_index(media) or resp.get("content_index", "")
     addr = kf["sr25519_address"]
-    # BORN-NATIVE: checked BEFORE any act (the chain act below signs), so a v1 Packet 2 or missing PQ words never
-    # leave a half-registered seat
-    born_native = is_born_native(ctx, kf)
-    if born_native:
-        refuse_v1_keyring(resp)
-    recipient_key = reader_private(kf, born_native=born_native, pq_words=pq_words_for(ctx, dep))
     print(f"# registering {addr} on {deployment} (principal channel {pchan})")
 
     # 1 · set_principal_channel — the joiner's one self-keyed act (idempotent), routed RPC-or-relayer.

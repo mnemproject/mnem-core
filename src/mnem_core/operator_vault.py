@@ -1800,10 +1800,14 @@ def require_backed_up(ctx: OperatorContext) -> dict:
         kinds = {str(k) for k in (ack.get("kinds") or ())}
         if set(required).issubset(kinds) and _ack_where(ack).strip():
             return ack
+    what = ("its sr25519 mnemonic, its X25519 private key and its separate 24-word PQ words (the only source of "
+            "its current enc key) are" if PQ_SEED_BACKUP_KIND in required
+            else "its sr25519 mnemonic and X25519 private key are")
+    keep = "the keys and the PQ words" if PQ_SEED_BACKUP_KIND in required else "the keys"
     raise NotBackedUp(
         f"identity {ctx.identity!r} on {ctx.deployment!r} has no backup ack covering "
-        f"{list(required)} — its sr25519 mnemonic and X25519 private key are UNRECOVERABLE if "
-        f"this machine dies. Back the keys up off-system, then record where: "
+        f"{list(required)} — {what} UNRECOVERABLE if "
+        f"this machine dies. Back {keep} up off-system, then record where: "
         f"record_backup(root, {ctx.deployment!r}, {ctx.identity!r}, where='<...>').")
 
 

@@ -133,7 +133,10 @@ JOIN_REQUEST_LOCAL_TYPE: dict = {
     "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
     # 1.2.0 (post-quantum build plan N1b): `enc_keys` — the joiner's PQ-seed hybrid key (one entry), and a
     #        self_signature over join_claim_msg_v2, which signs the SHA-256 of that 1,600-byte key. A packet
-    #        without `enc_keys` is a 1.1.0 packet and verifies as before [transition].
+    #        without `enc_keys` is a 1.1.0 packet and verifies as before [transition]. UPGRADE ORDER: the INTAKE
+    #        validates Packet 1 strictly against this type, and an intake on 1.1.0 (core <= 0.23 / e300ed6e)
+    #        rejects a 1.2.0 packet ("enc_keys was unexpected"), so the INTAKE must run this version before any
+    #        joiner's tool (ops.join_request, the Reading Room) mints born-native packets.
     "$version": "1.2.0",
     "$role": "type-definition",
     "name": "join_request",
