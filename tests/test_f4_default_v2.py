@@ -1,6 +1,7 @@
 """PQ plan F4: new grants are sealed v2 BY DEFAULT wherever the reader has published a hybrid enc_keys[] key.
 
-Invented seeds only. The mutation set in the PR body (default flipped back to v1, scheme tag dropped, combiner
+Invented seeds only. A "hybrid reader" publishes its PQ-seed entry (design PD1, `pq_seed`): delivery accepts only that
+label since mnem-core 0.24.0 (N1). The mutation set in the PR body (default flipped back to v1, scheme tag dropped, combiner
 inputs dropped) fails these tests."""
 import os
 
@@ -10,12 +11,24 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from mnem_core import keygrants
 from mnem_core.keydelivery import deliver_key
 from mnem_core.keywrap import (WRAP_SCHEME_V1, WRAP_SCHEME_V2, KeyUnwrapError, derive_recipient_keypair,
-                               derive_recipient_keypair_v2, hybrid_enc_key_entry, unwrap_key_scheme, wrap_scheme_of)
+                               unwrap_key_scheme, wrap_scheme_of)
+from mnem_core.pq_seed import derive_pq_identity, pq_seed_enc_key_entry
 from mnem_core.principal import _claim_msg, build_principal
-from mnem_core.recipient_keys import bundle_from_seed
+from mnem_core.recipient_keys import bundle_from_pq_seed
 
 BOOK = "e4104f18-dc82-51af-98ff-f7f4293eb5bf"
 SEED = bytes(range(32))                # invented
+ACCOUNT = b"\x11" * 32                 # an invented account public key (not SEED's), for the own-seed check
+
+
+def derive_recipient_keypair_v2(seed):
+    """The PQ-seed bundle pair (private 96, public 1600): what a hybrid reader publishes since N1."""
+    ident = derive_pq_identity(seed)
+    return ident.private_bundle, ident.public_bundle
+
+
+def hybrid_enc_key_entry(seed, *, enc_key_hex):
+    return pq_seed_enc_key_entry(seed, account_public=ACCOUNT, enc_key_hex=enc_key_hex)
 
 
 def _verify(addr, msg, sig):
@@ -101,12 +114,13 @@ def test_a_published_hybrid_key_for_another_x25519_key_is_ignored_and_falls_back
 
 
 def test_the_reading_room_key_path_opens_a_default_v2_grant():
-    """The Room reads with `recipient_private(keys)` = `bundle_from_seed` of the words (readingroom/browse.py,
-    mailbox.py), then `unwrap_content_key`: the same objects used here."""
+    """A reader holding the PQ seed reads with `bundle_from_pq_seed` (the 96-byte bundle from the PQ seed alone),
+    then `unwrap_content_key`: the same objects the Room uses."""
     p, addr, priv, x_pub = _hybrid_reader()
     key = os.urandom(32)
     g = deliver_key(BOOK, key, p, addr, verify=_verify)
-    room_priv = bundle_from_seed(SEED, x_pub_priv := priv[:32])
+    room_priv = bundle_from_pq_seed(SEED)
+    x_pub_priv = priv[:32]
     assert room_priv is not None and len(room_priv) == 96
     assert keygrants.unwrap_content_key(g, room_priv, x_pub) == key
     # a reader holding only the 32-byte v1 key (no words) cannot open it: it must never be published a hybrid key
@@ -124,12 +138,13 @@ def test_the_recorded_scheme_is_the_frozen_literal_not_just_the_constant():
 # ---- hardening (review of #29) ------------------------------------------------------------------------------
 
 from mnem_core.keydelivery import deliverable_hybrid_key                       # noqa: E402
-from mnem_core.keywrap import ENC_DERIVATION_MLKEM, ENC_KEY_SCHEME_HYBRID      # noqa: E402
+from mnem_core.keywrap import ENC_KEY_SCHEME_HYBRID                            # noqa: E402
+from mnem_core.pq_seed import ENC_DERIVATION_PQ_SEED                            # noqa: E402
 
 
 def _entry_with(x_pub_hex, mlkem_half: bytes, **extra):
     return {"scheme": ENC_KEY_SCHEME_HYBRID, "key": (bytes.fromhex(x_pub_hex) + mlkem_half).hex(),
-            "derivation": ENC_DERIVATION_MLKEM, **extra}
+            "derivation": ENC_DERIVATION_PQ_SEED, **extra}
 
 
 def test_a_hybrid_entry_with_an_invalid_mlkem_half_yields_a_v1_grant_with_no_label():

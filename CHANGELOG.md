@@ -6,6 +6,30 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.24.0 — unreleased
+
+- PQ-seed encryption keys (post-quantum design PD1, row PQ2; build plan N1). New module `pq_seed`: an identity's
+  encryption identity comes from its SEPARATE 24-word PQ seed, never from the account's own words (D11/D12).
+  `derive_pq_identity(pq_seed)` gives the X25519 keypair and the ML-KEM-1024 keypair from the PQ seed's sr25519 mini
+  secret (or the 24 words): HKDF-SHA256, salt `mnem/pq-seed`, X25519 info `mnem/pq-seed/enc-x25519/v1` (32 bytes),
+  ML-KEM-1024 info `mnem/pq-seed/enc-mlkem1024/v1` (64 bytes, the FIPS 203 seed), each key with its own info.
+  `bundle_from_pq_seed(pq_seed)` (also in `recipient_keys`) is the 96-byte v2 private bundle from the PQ seed alone,
+  the same layout as before, so the existing unwrap code opens grants with it. `pq_seed_enc_key_entry(pq_seed, *,
+  account_public, enc_key_hex=None, added_at=None)` builds the `enc_keys[]` entry with the NEW label
+  `hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1` (`ENC_DERIVATION_PQ_SEED`, the label PD1 records) and refuses, by
+  sr25519 PUBLIC-KEY comparison with `account_public`, a PQ seed that is the account's own seed in any spelling.
+- CONTRACT CHANGE, delivery: `keydelivery.deliverable_hybrid_key` accepts ONLY entries carrying the PQ-seed label; an
+  entry with the old label `hkdf-sha256(sr25519-mini-secret)/mnem-enc-mlkem1024/v1` is ignored, so a reader who
+  published only that gets a v1 grant until it publishes a PQ-seed entry. The X25519-half-equals-`enc_key` check and
+  the exactly-one rule (two distinct qualifying keys fall back to v1) stay. `keywrap.hybrid_enc_key_entry` and
+  `ENC_DERIVATION_MLKEM` are DEPRECATED (publishing from the account's own seed is forbidden, D12) but kept, with
+  `derive_recipient_keypair(_v2)` and `bundle_from_seed`, so old content stays readable with the retired key.
+- Frozen golden vector `contracts/pq-seed-identity-v1.json` (`format: mnem-core/pq-seed-identity`, version 1) and its
+  generator `contracts/make_pq_seed_identity_v1.py`: three public test seeds -> X25519 public, ML-KEM public sha256,
+  the private and public bundles' sha256, the entry. `tests/test_pq_seed.py` fails if any output changes. No yType
+  `$version` moves: the entry's shape (principal 3.3.0, `enc_keys[].derivation` is a free-form string) is unchanged;
+  the vector carries its own contract header instead (CONTRIBUTING: "things without a marker get one").
+
 ## Unreleased
 
 - `machine` 1.4.0 and `machine_capacity` 1.0.0 (machine-agents design, step MC1). Both are BOOK-LOCAL types of the
