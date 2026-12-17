@@ -38,6 +38,43 @@ below 0.17.0 is a step of that move rather than a separate feature release.
   `$version` moves: the entry's shape (principal 3.3.0, `enc_keys[].derivation` is a free-form string) is unchanged;
   the vector carries its own contract header instead (CONTRIBUTING: "things without a marker get one").
 
+- Escrow home grant to the PQ seed (post-quantum build plan N1b, design PD1 and PD7 point 2, inventory row E2).
+  `EscrowConfig` gains `recovery_hybrid_public` and `EscrowConfig.from_pq_seed(signer, pq_seed)` (the PQ seed's 32-byte
+  mini secret or its 24 words): it keeps only the PQ seed's X25519 public key (the grant map key) and its 1600-byte
+  hybrid public key. It refuses a PQ seed that is the signer's own account seed by sr25519 PUBLIC KEY (as
+  `pq_seed_enc_key_entry` does) against the signer's `public_key` (bytes or hex, any case, with or without 0x), and
+  by mini secret against its `seed_hex` (any spelling); a signer exposing neither a readable public key
+  nor a seed is refused, never waved through (needs substrate-interface, the chain extra). Not detected, as in
+  `pqbind.PqSigner.from_words`: an account derived from the same words through a `//` path. `EscrowConfig.home_grant_yobj(home, home_key, existing)`
+  writes the home grant v2 (`keygrants.add_grant(..., hybrid_public=...)`); the module function `home_grant_yobj`
+  takes the same as `hybrid_public=`. New: `recovery_keypair_from_pq_seed` (the 96-byte bundle and the X25519 public,
+  recovery side only), `recovery_hybrid_public_from_pq_seed`, `holds_v2_grant`. `open_home_key` and `open_keyring`
+  open a v2 home grant with the PQ-seed bundle and a v1 one as before, by the grant's recorded scheme.
+- `home_grant_yobj` REFUSES (`EscrowError`, no key material in the message) to add a v1 grant to a home-grant leaf that
+  already holds a v2 one (its `schemes` records v2, or a wrapped key carries the v2 magic): a call site still on
+  `EscrowConfig.from_signer` would otherwise add a second, v1 home grant under another map key, and that one grant
+  opens every escrowed book key. A v1 add to a v1-only leaf, and a v2 add to any leaf, are unchanged. A rewrite keeps
+  the leaf's `schemes` map, so earlier v2 grants still read as v2. No `$version` moves: the leaf is a `keygrants`
+  1.2.0 leaf whose optional `schemes` map already exists.
+- CONTRACT CHANGE, delivery fails closed (design PD1, build plan N1b): `deliver_key` never seals v1 to a requester
+  whose principal carries ANY PQ-seed-labelled `enc_keys[]` entry (`keydelivery.carries_pq_seed_entry`, qualifying or
+  not). It raises `KeyDeliveryError` (defer) and writes nothing when `hybrid=False` (so the archivist's
+  `MNEM_KEY_DELIVERY_HYBRID=0` keeps its meaning only for requesters without one), when no single PQ-seed key
+  qualifies (none, two distinct, or only an old-label key beside the PQ-seed entry), and when the v2 seal raises
+  (an invalid ML-KEM key, a build without ML-KEM). Requesters without a PQ-seed entry keep the N1c tiers: v2 to an
+  old-label key [transition], else v1, and v1 when that v2 seal raises. Tests that pinned the earlier silent v1 for
+  PQ-labelled requesters now pin the refusal.
+- Packet-2 keyring entry by the joiner's entry (inventory row E6): `keygrants.seal_keyring_entry` is the mechanical
+  builder of the `{bookUUID, channel, book_label, sealed_key_b64, sha256[, scheme]}` entry `unwrap_keyring_entry`
+  opens (v2 with `hybrid_public`, else v1 with no `scheme`, as before), and `keydelivery.join_keyring_entry(book,
+  channel, key, recipient)` picks the scheme from the joiner's verified Packet-1 `enc_key` / `enc_keys[]` under the
+  same tier and fail-closed rules: v2 to a PQ-seed joiner (refused, never v1, when that cannot be produced), v2 to an
+  old-label-only joiner [transition], v1 to a joiner with neither. The entry's shape is unchanged (`scheme` was
+  already emitted by the archivist's sealer), so no `$version` moves.
+- Tests (`tests/test_n1b_escrow_sealers.py`) also pin two N1c review gaps: a PQ-labelled entry with the right X25519 half
+  but a 1599-byte key does not qualify and leaves the old tier in play, and an upper-case `enc_key` still finds its
+  hybrid key.
+
 ## 0.23.0 — 2026-12-13
 
 - `machine` 1.4.0 and `machine_capacity` 1.0.0 (machine-agents design, step MC1). Both are BOOK-LOCAL types of the
