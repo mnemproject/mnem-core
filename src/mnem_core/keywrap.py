@@ -150,8 +150,9 @@ WRAP_SCHEME_V2 = "x25519+ml-kem-1024/v2"
 
 #: How an identity's ML-KEM-1024 key is derived from its recovery words (12 or 24): the same sr25519 mini secret and salt
 #: as the X25519 key, its own info string, 64 bytes out = the FIPS 203 keygen seed (d || z).
-#: RETIRED label (design PD1, decision D12): kept so old content stays readable and old entries are recognised, but
-#: `keydelivery.deliverable_hybrid_key` never accepts it. New entries carry `pq_seed.ENC_DERIVATION_PQ_SEED`.
+#: RETIRED label (design PD1, decision D12): kept so old content stays readable and old entries are recognised;
+#: `keydelivery.deliverable_hybrid_key` accepts it only as a TRANSITION fallback tier, below the PQ-seed label. New
+#: entries carry `pq_seed.ENC_DERIVATION_PQ_SEED`.
 ENC_DERIVATION_MLKEM = "hkdf-sha256(sr25519-mini-secret)/mnem-enc-mlkem1024/v1"
 _MLKEM_INFO = b"mnem/enc-mlkem1024/v1"
 
@@ -190,9 +191,9 @@ ENC_KEY_SCHEME_HYBRID = "x25519+ml-kem-1024"
 def hybrid_enc_key_entry(seed: bytes, *, enc_key_hex: "str | None", added_at: "str | None" = None) -> dict:
     """DEPRECATED (design PD1, decision D12): publishing an encryption key derived from the account's OWN seed is
     forbidden. Use `pq_seed.pq_seed_enc_key_entry`, which derives from the separate 24-word PQ seed. An entry built
-    here carries the retired label `ENC_DERIVATION_MLKEM`, which `keydelivery.deliverable_hybrid_key` ignores (a
-    grant to such an identity is sealed v1); the function stays only so existing tooling and tests that READ old
-    entries keep working. Its keys (`derive_recipient_keypair_v2`) still open the identity's old content.
+    here carries the retired label `ENC_DERIVATION_MLKEM`, which `keydelivery.deliverable_hybrid_key` accepts only as
+    a transition fallback (used when no PQ-seed entry qualifies); the function stays only so existing tooling and
+    tests that READ old entries keep working. Its keys (`derive_recipient_keypair_v2`) still open the identity's old content.
 
     The principal `enc_keys[]` entry (YIP-0038) publishing an identity's hybrid public key, derived from its
     sr25519 mini secret: `{scheme, key (1600 bytes, hex: X25519 32 || ML-KEM-1024 1568), derivation[, added_at]}`.

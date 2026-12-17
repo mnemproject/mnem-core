@@ -1,5 +1,6 @@
 """PQ-seed encryption keys (design PD1, build plan N1): derivation, the 96-byte bundle, the `enc_keys[]` entry with
-its own-seed refusal, and `deliverable_hybrid_key` accepting only the PQ-seed label.
+its own-seed refusal, and `deliverable_hybrid_key` taking the PQ-seed label first and the old own-seed label only as a
+transition fallback tier (N1c).
 
 Every seed and phrase in this file is generated at run time (throwaway) or is the public vector material in
 `contracts/pq-seed-identity-v1.json`. No real key, word list or secret."""
@@ -15,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from mnem_core import keygrants, pq_seed
-from mnem_core.keydelivery import deliver_key, deliverable_hybrid_key
+from mnem_core.keydelivery import HYBRID_DELIVERY_TIERS, deliver_key, deliverable_hybrid_key
 from mnem_core.keywrap import (ENC_DERIVATION_MLKEM, ENC_KEY_SCHEME_HYBRID, PRIV_V2_LEN, PUB_V2_LEN,
                                WRAP_SCHEME_V1, WRAP_SCHEME_V2, KeyUnwrapError, derive_recipient_keypair_v2,
                                hybrid_enc_key_entry, seal_key_to_v2, unwrap_key_v2, wrap_scheme_of)
@@ -147,6 +148,20 @@ def test_a_malformed_pq_seed_is_refused(bad):
         derive_pq_identity(bad)
 
 
+@pytest.mark.parametrize("zero", [bytes(32), bytearray(32), memoryview(bytes(32))], ids=["bytes", "bytearray", "view"])
+def test_an_all_zero_mini_secret_is_refused(zero):
+    with pytest.raises(ValueError, match="all zero"):
+        pq_seed.pq_mini_secret(zero)
+    with pytest.raises(ValueError, match="all zero"):
+        derive_pq_identity(zero)
+    with pytest.raises(ValueError, match="all zero"):
+        pq_seed_enc_key_entry(zero, account_public=b"\x11" * 32)
+    # one non-zero byte is a seed (the check is all-zero, not "low entropy"); the vectors' seeds all pass unchanged
+    assert len(derive_pq_identity(bytes(31) + b"\x01").public_bundle) == PUB_V2_LEN
+    for v in VECTORS["vectors"]:
+        assert pq_seed.pq_mini_secret(bytes.fromhex(v["mini_secret_hex"])) == bytes.fromhex(v["mini_secret_hex"])
+
+
 def test_a_twelve_word_phrase_is_not_a_pq_seed():
     with pytest.raises(ValueError):
         derive_pq_identity(Keypair.generate_mnemonic(12))
@@ -244,27 +259,131 @@ def test_the_entry_refuses_an_enc_key_that_is_not_the_pq_x25519_key():
         ident.x25519_public.hex()
 
 
-# ---- delivery: only the PQ-seed label qualifies ----------------------------------------------------------------------
+# ---- delivery: PQ-seed label first, the old own-seed label as a transition tier (N1c) ----------------------------
 
-def test_an_old_label_entry_is_ignored_and_delivery_falls_back_to_v1():
+def _old_reader():
+    """A throwaway identity that published ONLY the old own-seed entry (before N1): (principal, addr, seed, own
+    private bundle, own public bundle)."""
     seed = os.urandom(32)
-    _, pub = derive_recipient_keypair_v2(seed)
-    x_pub = pub[:32].hex()
-    p, addr = _principal(x_pub, [hybrid_enc_key_entry(seed, enc_key_hex=x_pub)])    # the deprecated own-seed entry
+    priv, pub = derive_recipient_keypair_v2(seed)
+    p, addr = _principal(pub[:32].hex(), [hybrid_enc_key_entry(seed, enc_key_hex=pub[:32].hex())])
+    return p, addr, seed, priv, pub
+
+
+def test_the_tiers_are_the_pq_seed_label_then_the_old_label():
+    assert HYBRID_DELIVERY_TIERS == (FROZEN_LABEL, "hkdf-sha256(sr25519-mini-secret)/mnem-enc-mlkem1024/v1")
+
+
+def test_an_old_label_entry_alone_still_gets_a_v2_grant_that_the_own_seed_bundle_opens():
+    """[transition] An identity that published only an own-seed entry keeps getting v2, not a silent drop to v1."""
+    p, addr, seed, old_priv, old_pub = _old_reader()
+    x_pub = old_pub[:32]
     assert p["enc_keys"][0]["derivation"] == ENC_DERIVATION_MLKEM
-    assert deliverable_hybrid_key(p, addr, verify=_verify) is None
-    g = deliver_key(BOOK, os.urandom(32), p, addr, verify=_verify)
-    assert wrap_scheme_of(keygrants.grant_for(g, bytes.fromhex(x_pub))) == WRAP_SCHEME_V1
-    assert x_pub not in (g.get("schemes") or {})
+    assert deliverable_hybrid_key(p, addr, verify=_verify) == old_pub
+    key = os.urandom(32)
+    g = deliver_key(BOOK, key, p, addr, verify=_verify)
+    assert g["schemes"][x_pub.hex()] == WRAP_SCHEME_V2
+    assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V2
+    assert keygrants.unwrap_content_key(g, old_priv, x_pub) == key           # the retired bundle opens it
+    with pytest.raises(KeyUnwrapError):                                       # the X25519 half alone does not
+        keygrants.unwrap_content_key(g, old_priv[:32] + os.urandom(64), x_pub)
 
 
-def test_an_old_label_entry_beside_the_pq_entry_is_not_a_second_candidate():
+def test_with_both_labels_the_pq_seed_entry_wins():
+    """Both entries qualify (same X25519 half = enc_key): the grant goes to the PQ-seed key, so the PQ-seed bundle
+    opens it and a bundle holding the old entry's ML-KEM key does not."""
     p, addr, seed, x_pub = _pq_reader()
     pq_entry = p["enc_keys"][0]
+    own_seed = os.urandom(32)
+    own_priv, own_pub = derive_recipient_keypair_v2(own_seed)
+    old = {"scheme": ENC_KEY_SCHEME_HYBRID, "key": (x_pub + own_pub[32:]).hex(), "derivation": ENC_DERIVATION_MLKEM}
+    pq_priv = bundle_from_pq_seed(seed)
+    old_bundle = pq_priv[:32] + own_priv[32:]           # the reader's X25519 private + the old entry's ML-KEM seed
+    for order in ([old, pq_entry], [pq_entry, old]):
+        p2, addr2 = _principal(x_pub.hex(), order)
+        assert deliverable_hybrid_key(p2, addr2, verify=_verify) == bytes.fromhex(pq_entry["key"])
+        key = os.urandom(32)
+        g = deliver_key(BOOK, key, p2, addr2, verify=_verify)
+        assert g["schemes"][x_pub.hex()] == WRAP_SCHEME_V2
+        assert keygrants.unwrap_content_key(g, pq_priv, x_pub) == key
+        for wrong in (old_bundle, own_priv):
+            with pytest.raises(KeyUnwrapError):
+                keygrants.unwrap_content_key(g, wrong, x_pub)
+
+
+def test_two_distinct_pq_seed_entries_fall_back_to_v1_even_beside_an_old_entry():
+    """An ambiguous winning tier gives v1; it never hands the decision to a lower tier."""
+    p, addr, seed, x_pub = _pq_reader()
+    pq_entry = p["enc_keys"][0]
+    second = {**pq_entry, "key": (x_pub + derive_pq_identity(os.urandom(32)).mlkem_public).hex()}
+    _, own_pub = derive_recipient_keypair_v2(os.urandom(32))
+    old = {"scheme": ENC_KEY_SCHEME_HYBRID, "key": (x_pub + own_pub[32:]).hex(), "derivation": ENC_DERIVATION_MLKEM}
+    p2, addr2 = _principal(x_pub.hex(), [old, pq_entry, second])
+    assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
+    g = deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
+    assert wrap_scheme_of(keygrants.grant_for(g, x_pub)) == WRAP_SCHEME_V1
+    assert x_pub.hex() not in (g.get("schemes") or {})
+
+
+def test_two_distinct_old_label_entries_and_no_pq_entry_fall_back_to_v1():
+    p, addr, seed, old_priv, old_pub = _old_reader()
+    old = p["enc_keys"][0]
     foreign = derive_pq_identity(os.urandom(32)).mlkem_public
-    old = {**pq_entry, "key": (x_pub + foreign).hex(), "derivation": ENC_DERIVATION_MLKEM}
-    p2, addr2 = _principal(x_pub.hex(), [old, pq_entry])
-    assert deliverable_hybrid_key(p2, addr2, verify=_verify) == bytes.fromhex(pq_entry["key"])
+    second = {**old, "key": (old_pub[:32] + foreign).hex()}
+    p2, addr2 = _principal(old_pub[:32].hex(), [old, second])
+    assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
+    g = deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
+    assert wrap_scheme_of(keygrants.grant_for(g, old_pub[:32])) == WRAP_SCHEME_V1
+    p3, addr3 = _principal(old_pub[:32].hex(), [old, dict(old)])               # the same key twice is one key
+    assert deliverable_hybrid_key(p3, addr3, verify=_verify) == old_pub
+
+
+def test_an_old_label_entry_whose_x25519_half_is_not_enc_key_is_not_a_candidate():
+    p, addr, seed, old_priv, old_pub = _old_reader()
+    other = derive_pq_identity(os.urandom(32)).x25519_public
+    p2, addr2 = _principal(other.hex(), p["enc_keys"])                       # enc_key moved, the old entry did not
+    assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
+    g = deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
+    assert wrap_scheme_of(keygrants.grant_for(g, other)) == WRAP_SCHEME_V1
+    # and the usual move: enc_key is now the PQ-seed key, the stale old entry beside the new PQ entry plays no part
+    pq_p, _, _, x_pub = _pq_reader()
+    p3, addr3 = _principal(x_pub.hex(), p["enc_keys"] + pq_p["enc_keys"])
+    assert deliverable_hybrid_key(p3, addr3, verify=_verify) == bytes.fromhex(pq_p["enc_keys"][0]["key"])
+
+
+def test_a_pq_entry_that_does_not_qualify_leaves_the_old_tier_in_play():
+    """Only QUALIFYING entries make a tier non-empty: a PQ-seed entry for another X25519 key does not block the old
+    entry that matches enc_key."""
+    p, addr, seed, old_priv, old_pub = _old_reader()
+    stray = pq_seed_enc_key_entry(os.urandom(32), account_public=_account()[1])   # its X25519 half != enc_key
+    p2, addr2 = _principal(old_pub[:32].hex(), [stray] + p["enc_keys"])
+    assert deliverable_hybrid_key(p2, addr2, verify=_verify) == old_pub
+
+
+_HOSTILE = [None, 5, "x", [], {"scheme": ENC_KEY_SCHEME_HYBRID}, {"derivation": None},
+            {"scheme": ENC_KEY_SCHEME_HYBRID, "key": None}, {"scheme": ENC_KEY_SCHEME_HYBRID, "key": 12345},
+            {"scheme": ENC_KEY_SCHEME_HYBRID, "key": "zz" * 1600}, {"scheme": ENC_KEY_SCHEME_HYBRID, "key": "abc"},
+            {"scheme": ENC_KEY_SCHEME_HYBRID, "key": ["00"] * 1600}, {"scheme": ENC_KEY_SCHEME_HYBRID, "key": "00" * 1599},
+            {"scheme": ENC_KEY_SCHEME_HYBRID, "key": {"a": 1}}, {"scheme": ["x"], "derivation": {"a": 1}},
+            {"scheme": ENC_KEY_SCHEME_HYBRID, "key": "00" * 1600, "derivation": ["list"]}]
+
+
+@pytest.mark.parametrize("label", [FROZEN_LABEL, "hkdf-sha256(sr25519-mini-secret)/mnem-enc-mlkem1024/v1"],
+                         ids=["pq-seed", "old"])
+def test_hostile_entries_never_raise(label):
+    p, addr, seed, old_priv, old_pub = _old_reader()
+    hostile = [e if not isinstance(e, dict) else {**e, "derivation": e.get("derivation", label)} for e in _HOSTILE]
+    p2, addr2 = _principal(old_pub[:32].hex())
+    p2["enc_keys"] = hostile                         # set after building: a principal read off chain is not checked
+    assert deliverable_hybrid_key(p2, addr2, verify=_verify) is None
+    g = deliver_key(BOOK, os.urandom(32), p2, addr2, verify=_verify)
+    assert wrap_scheme_of(keygrants.grant_for(g, old_pub[:32])) == WRAP_SCHEME_V1
+    p3, addr3 = _principal(old_pub[:32].hex())
+    p3["enc_keys"] = hostile + p["enc_keys"] + hostile                          # junk around a good old entry
+    assert deliverable_hybrid_key(p3, addr3, verify=_verify) == old_pub
+    for bad_enc_key in (5, ["x"], {"a": 1}):                                  # a non-string enc_key: None, no raise
+        p3["enc_key"] = bad_enc_key
+        assert deliverable_hybrid_key(p3, addr3, verify=_verify) is None
 
 
 def test_two_distinct_qualifying_entries_fall_back_to_v1():

@@ -18,19 +18,27 @@ below 0.17.0 is a step of that move rather than a separate feature release.
   account_public, enc_key_hex=None, added_at=None)` builds the `enc_keys[]` entry with the NEW label
   `hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1` (`ENC_DERIVATION_PQ_SEED`, the label PD1 records) and refuses, by
   sr25519 PUBLIC-KEY comparison with `account_public`, a PQ seed that is the account's own seed in any spelling.
-- CONTRACT CHANGE, delivery: `keydelivery.deliverable_hybrid_key` accepts ONLY entries carrying the PQ-seed label; an
-  entry with the old label `hkdf-sha256(sr25519-mini-secret)/mnem-enc-mlkem1024/v1` is ignored, so a reader who
-  published only that gets a v1 grant until it publishes a PQ-seed entry. The X25519-half-equals-`enc_key` check and
-  the exactly-one rule (two distinct qualifying keys fall back to v1) stay. `keywrap.hybrid_enc_key_entry` and
+- CONTRACT CHANGE, delivery: `keydelivery.deliverable_hybrid_key` chooses among `enc_keys[]` entries in TIERS by
+  label (`keydelivery.HYBRID_DELIVERY_TIERS`, N1c): tier 1 is the PQ-seed label; tier 2, a TRANSITION fallback, is the
+  old own-seed label `hkdf-sha256(sr25519-mini-secret)/mnem-enc-mlkem1024/v1`, so an identity that already published
+  an own-seed entry (seeded 6-17 Dec 2026) keeps getting v2 grants instead of silently dropping to v1; with neither,
+  v1. The first tier holding a qualifying entry decides; within it the X25519-half-equals-`enc_key` check and the
+  exactly-one rule stay, and two distinct qualifying keys in that tier fall back to v1, NOT to a lower tier (an
+  ambiguous PQ-seed tier never hands the grant to an own-seed key). Tier 2 is one line to delete when no own-seed
+  entry remains published (design post-quantum.md PD1, transition table). New identities never publish an own-seed
+  entry: `pq_seed_enc_key_entry` builds PQ-seed entries only. `keywrap.hybrid_enc_key_entry` and
   `ENC_DERIVATION_MLKEM` are DEPRECATED (publishing from the account's own seed is forbidden, D12) but kept, with
   `derive_recipient_keypair(_v2)` and `bundle_from_seed`, so old content stays readable with the retired key.
+- `pq_seed.pq_mini_secret` (and so every PQ-seed function) refuses an all-zero 32-byte mini secret with a
+  `ValueError` (an unset buffer, never a real seed). The frozen vector is unchanged: its seeds are counting bytes,
+  0xA5 repeated and the zero-entropy 24-word phrase, whose mini secret is not all zero bytes.
 - Frozen golden vector `contracts/pq-seed-identity-v1.json` (`format: mnem-core/pq-seed-identity`, version 1) and its
   generator `contracts/make_pq_seed_identity_v1.py`: three public test seeds -> X25519 public, ML-KEM public sha256,
   the private and public bundles' sha256, the entry. `tests/test_pq_seed.py` fails if any output changes. No yType
   `$version` moves: the entry's shape (principal 3.3.0, `enc_keys[].derivation` is a free-form string) is unchanged;
   the vector carries its own contract header instead (CONTRIBUTING: "things without a marker get one").
 
-## Unreleased
+## 0.23.0 — 2026-12-13
 
 - `machine` 1.4.0 and `machine_capacity` 1.0.0 (machine-agents design, step MC1). Both are BOOK-LOCAL types of the
   directory book (`directory_machine.py`), so no YIP is involved: the `/ytypes/machine/` on yettagam.net is the fleet's
@@ -100,8 +108,7 @@ below 0.17.0 is a step of that move rather than a separate feature release.
   holds both an author capability (`work_codebook`, `open_pr`) and a reviewer one (`review_pr`, `land_pr`). Display and
   guidance only: the chain's seats stay the gate. `build_agent_identity` takes the five as optional keyword arguments
   and `_rebuilt` re-checks them, so `file_agent_identity` files the commission as a re-file of the same leaf.
-  The archivist's golden row for `agent_identity` moves to 1.2.0 when it takes this version. No release number is
-  chosen here.
+  The archivist's golden row for `agent_identity` moves to 1.2.0 when it takes this version.
 - `drive_types`: `.cube` (colour LUT, plain text) joins the `sidecars` category, judged by its bytes like `.srt`. `.rtf` stays refused.
 
 ## 0.22.0 — 2026-12-13
