@@ -170,6 +170,15 @@ FILE_MODE = 0o600
 #: The key kinds an identity's backup ack must cover before the vault will use it for a join — the exact
 #: pair `ops/join-request.py` writes into its pending marker.
 REQUIRED_BACKUP_KINDS = ("sr25519_seed", "x25519_enc_key")
+#: The kind a born-native identity's ack must ALSO cover (post-quantum design PD6): its separate 24-word PQ seed,
+#: the only source of its current enc_key. `ops/join-request.py` writes it into the pending marker of a PQ mint.
+PQ_SEED_BACKUP_KIND = "pq_seed"
+
+#: `identity.json`'s born-native marker (post-quantum design PD2, build plan N1b): `{"since": <ISO instant>}`,
+#: written ONLY when the identity is created by a minting path that minted its PQ seed (`init_identity(...,
+#: pq_native_since=...)`), never inferred from `keys/pq-words.json` (a bound operator identity has PQ words and an
+#: account-seed enc_key, and must not read as born-native). Read with `is_pq_native` / `read_pq_native`.
+PQ_NATIVE_FIELD = "pq_native"
 
 JOIN_KEYS_NAME = "join-keys.json"
 RELAY_TOKEN_NAME = "relay.token"
@@ -687,7 +696,7 @@ def init_deployment(root: str, deployment: str, deployment_json: Optional[dict] 
 def init_identity(root: str, deployment: str, *, label: str, ss58: str,
                   enc_public_hex: Optional[str] = None, profile: Optional[dict] = None,
                   status: Optional[str] = None, now: Optional[str] = None,
-                  kind: Optional[str] = None) -> str:
+                  kind: Optional[str] = None, pq_native_since: Optional[str] = None) -> str:
     """Create an identity dir under `deployment` and seed `identity.json`. Returns the DIR NAME
     (`<label>--<addr8>`), which is how every other function names the identity. `status` defaults to
     "active" for a NEW identity and is left untouched on a re-run unless passed explicitly.
@@ -700,6 +709,11 @@ def init_identity(root: str, deployment: str, *, label: str, ss58: str,
     cannot be erased or changed by a later call: passing another kind for an existing identity refuses, and
     passing none keeps what the record says (the merge below), so a re-run of the minting flow cannot turn a
     machine back into a root. The custodian kind is recorded by `init_custodian_identity` only.
+
+    `pq_native_since` (an ISO instant) writes the BORN-NATIVE marker `pq_native: {since}` (`PQ_NATIVE_FIELD`). Only a
+    minting path that minted the identity's PQ seed passes it, and only when it CREATES the identity: an existing
+    record without the marker is never given one (refuses), and one with it keeps the value first written. Without
+    it, a new identity is not born-native and an existing one keeps whatever it has.
 
     IDEMPOTENT AND MERGING, for two reasons found in review:
 
@@ -718,7 +732,7 @@ def init_identity(root: str, deployment: str, *, label: str, ss58: str,
         raise VaultError(f"kind {kind!r}: init_identity records an operator or a machine identity (the custodian "
                          f"has init_custodian_identity, a disposable agent init_agent_identity)")
     return _init_identity(root, deployment, label=label, ss58=ss58, enc_public_hex=enc_public_hex,
-                          profile=profile, status=status, now=now, kind=kind)
+                          profile=profile, status=status, now=now, kind=kind, pq_native_since=pq_native_since)
 
 
 def init_agent_identity(root: str, deployment: str, *, label: str, ss58: str, set_by: str,
@@ -813,8 +827,11 @@ def _refuse_adoption(root: str, deployment: str, *, label: str, ss58: str) -> No
 
 def _init_identity(root: str, deployment: str, *, label: str, ss58: str, enc_public_hex: Optional[str],
                    profile: Optional[dict], status: Optional[str], now: Optional[str], kind: Optional[str],
-                   agent_decision: Optional[dict] = None) -> str:
+                   agent_decision: Optional[dict] = None, pq_native_since: Optional[str] = None) -> str:
     """The body of `init_identity` and `init_agent_identity` (see both)."""
+    if pq_native_since is not None and (not isinstance(pq_native_since, str)
+                                        or not _looks_like_a_timestamp(pq_native_since)):
+        raise VaultError("pq_native_since is the ISO-8601 instant the identity's PQ seed was minted")
     init_deployment(root, deployment)
     name = identity_dirname(label, ss58)
 
@@ -857,6 +874,14 @@ def _init_identity(root: str, deployment: str, *, label: str, ss58: str, enc_pub
                          f"and cannot be changed to {kind!r}")
     if (kind or had) == MACHINE:
         ident["kind"] = MACHINE
+    if pq_native_since is not None:
+        marker = {"since": pq_native_since.strip()}
+        if had is None:
+            ident[PQ_NATIVE_FIELD] = marker              # the identity is created here: the one moment it is written
+        elif not is_pq_native(ident):
+            raise VaultError(f"{name!r} on {deployment!r} already exists and was not born PQ-native; the marker is "
+                             f"written only when an identity is created, never added later")
+        # an existing born-native record keeps the `since` first written (a re-run of the mint repairs, never re-dates)
     if kind == AGENT and had is None:
         # a NEW agent: the whole disposable record is written in the same write that creates it
         ident.update(kind=AGENT, disposable=True, disposable_decision=dict(agent_decision or {}))
@@ -935,6 +960,12 @@ def write_identity(root: str, deployment: str, identity: str, data: dict) -> str
     if on_disk is not None and is_machine(on_disk) != is_machine(data):
         raise VaultError(f"{identity!r} on {deployment!r} is {'a machine' if is_machine(on_disk) else 'not a machine'} "
                          f"identity; that mark is fixed when it is created and is not rewritten")
+    if (on_disk or {}).get(PQ_NATIVE_FIELD) != (data or {}).get(PQ_NATIVE_FIELD):
+        # the born-native marker is written by init_identity when the identity is created, never here: a
+        # read-modify-write that lost it would turn a born-native identity into one that publishes old-seed keys,
+        # and adding it would mark an identity whose enc_key may come from its account words
+        raise VaultError(f"{identity!r} on {deployment!r}: the born-native marker ({PQ_NATIVE_FIELD}) is written only "
+                         f"when the identity is created (init_identity), and is never added, changed or dropped")
     if on_disk is None and _agent_mark(data) != _agent_mark({}):
         raise VaultError(f"{identity!r} on {deployment!r}: an agent record is written only by init_agent_identity, "
                          f"never through write_identity")
@@ -953,6 +984,41 @@ def _agent_mark(identity_json: Optional[dict]) -> str:
     # one JSON string, so `1` and `True` (equal in Python) stay different
     return json.dumps([ident.get("kind") == AGENT, ident.get("disposable"), ident.get("disposable_decision")],
                       sort_keys=True)
+
+
+def pq_native_since(identity_json: Optional[dict]) -> Optional[str]:
+    """The instant an identity was born PQ-native (its marker's `since`), or None: no marker, or one that is not
+    `{since: <ISO instant>}` (a malformed marker reads as NOT born-native). Reads the record only; the presence of
+    `keys/pq-words.json` says nothing here."""
+    marker = (identity_json or {}).get(PQ_NATIVE_FIELD) if isinstance(identity_json, dict) else None
+    if not isinstance(marker, dict):
+        return None
+    since = marker.get("since")
+    if not isinstance(since, str) or not since.strip() or not _looks_like_a_timestamp(since):
+        return None
+    return since.strip()
+
+
+def is_pq_native(identity_json: Optional[dict]) -> bool:
+    """True iff the identity record carries the born-native marker (`PQ_NATIVE_FIELD`), written when a minting path
+    created it with its PQ seed. An identity without it (every identity created the old way, and a bound operator
+    identity that merely holds PQ words) is not born-native."""
+    return pq_native_since(identity_json) is not None
+
+
+def read_pq_native(root: str, deployment: str, identity: str) -> Optional[dict]:
+    """The born-native marker of `deployment/identity` as `{"since": <ISO instant>}`, or None when the identity is
+    not born-native (or has no record)."""
+    since = pq_native_since(read_identity(root, deployment, identity))
+    return {"since": since} if since is not None else None
+
+
+def required_backup_kinds(identity_json: Optional[dict]) -> tuple:
+    """The key kinds one backup ack must cover for this identity: `REQUIRED_BACKUP_KINDS`, plus `pq_seed` for a
+    born-native identity (its PQ words are the only source of its current enc_key, design PD6)."""
+    if is_pq_native(identity_json):
+        return REQUIRED_BACKUP_KINDS + (PQ_SEED_BACKUP_KIND,)
+    return REQUIRED_BACKUP_KINDS
 
 
 JOIN_KEYS_FIELDS = ("sr25519_mnemonic", "sr25519_address", "enc_public_hex", "enc_private_hex", "profile")
@@ -1640,14 +1706,17 @@ def choose(root: str, deployment: Optional[str] = None, identity: Optional[str] 
 # ---- the backup gate -----------------------------------------------------------------------------
 
 def record_backup(root: str, deployment: str, identity: str, *, where: str,
-                  kinds=REQUIRED_BACKUP_KINDS, fingerprint: Optional[dict] = None,
+                  kinds=None, fingerprint: Optional[dict] = None,
                   now: Optional[str] = None) -> dict:
     """Append a custody ack to `identity.json`'s `backed_up[]` — WHERE the irrecoverable material is backed
     up plus a NON-SECRET fingerprint, never the secret bytes. This is `ops/join-request.py --confirm-backup`
     absorbed into the model.
 
     `where` is required and non-empty for the same reason the flag demands a location note: "yes I backed
-    it up" with no answer to "where" is the ack that helps nobody a year later."""
+    it up" with no answer to "where" is the ack that helps nobody a year later.
+
+    `kinds` defaults to what this identity's gate requires (`required_backup_kinds`: the seed and the enc key, plus
+    the PQ seed for a born-native identity)."""
     if not where or not str(where).strip():
         raise ValueError("a backup ack needs a location note (WHERE the keys are backed up), "
                          "e.g. 'offline USB in the safe'")
@@ -1655,6 +1724,8 @@ def record_backup(root: str, deployment: str, identity: str, *, where: str,
     if ident is None:
         raise UnknownChoice(f"no identity {identity!r} under {deployment!r} to record a backup for")
     require_portable(ident, "a backup cannot be recorded")
+    if kinds is None:
+        kinds = required_backup_kinds(ident)
     if fingerprint is None:
         fingerprint = {"sr25519_address": ident.get("ss58"),
                        "enc_public_hex": ident.get("enc_public_hex")}
@@ -1701,9 +1772,10 @@ def is_backed_up(identity_json: dict) -> bool:
     ALWAYS False for a MACHINE identity: it has no backup, whatever its `backed_up[]` says."""
     if is_machine(identity_json):
         return False
+    required = set(required_backup_kinds(identity_json))
     for ack in (identity_json or {}).get("backed_up") or []:
         kinds = {str(k) for k in (ack.get("kinds") or ())}
-        if set(REQUIRED_BACKUP_KINDS).issubset(kinds) and _ack_where(ack).strip():
+        if required.issubset(kinds) and _ack_where(ack).strip():
             return True
     return False
 
@@ -1723,14 +1795,19 @@ def require_backed_up(ctx: OperatorContext) -> dict:
         # a DISPOSABLE AGENT has no backup by decision, and its record says who decided and when. What is
         # returned in place of an ack is that decision; it is never written anywhere as an ack.
         return {"disposable": True, "kind": AGENT, "decision": dict(ident["disposable_decision"])}
+    required = required_backup_kinds(ident)
     for ack in ident.get("backed_up") or []:
         kinds = {str(k) for k in (ack.get("kinds") or ())}
-        if set(REQUIRED_BACKUP_KINDS).issubset(kinds) and _ack_where(ack).strip():
+        if set(required).issubset(kinds) and _ack_where(ack).strip():
             return ack
+    what = ("its sr25519 mnemonic, its X25519 private key and its separate 24-word PQ words (the only source of "
+            "its current enc key) are" if PQ_SEED_BACKUP_KIND in required
+            else "its sr25519 mnemonic and X25519 private key are")
+    keep = "the keys and the PQ words" if PQ_SEED_BACKUP_KIND in required else "the keys"
     raise NotBackedUp(
         f"identity {ctx.identity!r} on {ctx.deployment!r} has no backup ack covering "
-        f"{list(REQUIRED_BACKUP_KINDS)} — its sr25519 mnemonic and X25519 private key are UNRECOVERABLE if "
-        f"this machine dies. Back the keys up off-system, then record where: "
+        f"{list(required)} — {what} UNRECOVERABLE if "
+        f"this machine dies. Back {keep} up off-system, then record where: "
         f"record_backup(root, {ctx.deployment!r}, {ctx.identity!r}, where='<...>').")
 
 

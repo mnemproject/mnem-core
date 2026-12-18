@@ -31,6 +31,14 @@ the unwrapped content keys → `keys/content-keyring.json`, the endpoints + cust
 `deployment.json`, and the principal-book coords → `identity.json`. The identity is chosen through
 `ops/_vault_cli.bind` — a deployment holding two identities REFUSES rather than picking one.
 
+A BORN-NATIVE IDENTITY (post-quantum build plan N1b; `ops/join-request.py` mints its PQ seed). Its principal, filed
+by the custodian at seat from the verified Packet 1 (`joinpackets.principal_from_join_request`), carries its PQ-seed
+`enc_keys[]` entry, so its grants are sealed v2. This script opens Packet 2's keyring with the 96-byte bundle from the
+PQ seed alone (`pq_seed.bundle_from_pq_seed`), and FAILS CLOSED: a Packet 2 holding any keyring entry that is not v2
+is refused before any act (a v1 seal to a PQ-seed recipient is what design PD1 forbids), and missing PQ words, or
+words that do not give the identity's enc key, refuse with a plain message. An identity minted before N1b opens as
+before (`recipient_keys.recipient_private`).
+
 THE RELAY TOKEN COMES FROM `keys/relay.token`, NEVER OFF THE STORED PACKET 2. The vault relocates every
 secret it finds into `keys/` and leaves `SECRET_PLACEHOLDER` behind, so a mechanical `resp["relay_token"]`
 read out of the vault would send the literal string `"<in keys/relay.token>"` as a bearer and 401 a long
@@ -63,6 +71,63 @@ from datetime import datetime, timezone
 
 from mnem_core.ops import vault_cli as vcli
 from mnem_core import operator_vault as ov
+
+
+def is_born_native(ctx, kf: dict) -> bool:
+    """A born-native identity: the vault record's marker (`operator_vault.is_pq_native`) or join keys that record the
+    enc key as derived from the PQ seed. Never inferred from whether PQ words exist."""
+    from mnem_core.ops.join_request import is_pq_minted
+    if ctx is not None and ov.is_pq_native(getattr(ctx, "identity_json", None) or {}):
+        return True
+    return is_pq_minted(kf)
+
+
+def pq_words_for(ctx, dep: "str | None") -> "str | None":
+    """The identity's PQ words, from the vault seat (or the workspace a DEP run names). In process only."""
+    if ctx is not None:
+        words = (ov.read_pq_words(ctx.root, ctx.deployment, ctx.identity) or {}).get("pq_mnemonic")
+        if words:
+            return " ".join(str(words).split())
+    if dep:
+        from mnem_core.ops.join_request import read_pq_words
+        return read_pq_words(dep)
+    return None
+
+
+def reader_private(kf: dict, *, born_native: bool, pq_words: "str | None") -> bytes:
+    """The private key Packet 2's keyring opens with. A born-native identity: the 96-byte bundle from its PQ seed
+    ALONE, after checking that the seed gives its enc key; refuses (plain, no word or key in the message) when the
+    words are missing or do not. Otherwise `recipient_keys.recipient_private`, as before."""
+    if not born_native:
+        from mnem_core.recipient_keys import recipient_private
+        return recipient_private(kf)
+    if not pq_words:
+        vcli.refuse("this identity was born PQ-native and its PQ words are not in the vault or the workspace; its "
+                    "keys are sealed to its PQ seed and cannot be opened without them")
+    from mnem_core.pq_seed import derive_pq_identity
+    bundle = None
+    try:
+        ident = derive_pq_identity(pq_words)
+        if ident.x25519_public.hex() == str(kf.get("enc_public_hex") or "").lower():
+            bundle = ident.private_bundle
+    except Exception:  # noqa: BLE001 — never echo the reason, which may quote the words
+        bundle = None
+    if bundle is None:
+        vcli.refuse("this identity's PQ words do not give its enc key; refusing to open its keys with them")
+    return bundle
+
+
+def refuse_v1_keyring(resp: dict) -> None:
+    """FAIL CLOSED for a born-native joiner: every Packet-2 keyring entry must be sealed v2 (its `scheme`). A v1 entry
+    was sealed to the X25519 half alone, which design PD1 forbids for a recipient with a PQ-seed key; it is refused
+    and nothing is stored."""
+    from mnem_core.keywrap import WRAP_SCHEME_V2
+    bad = [str(e.get("bookUUID") or e.get("book_uuid") or "?") for e in (resp.get("keyring") or [])
+           if not isinstance(e, dict) or e.get("scheme") != WRAP_SCHEME_V2]
+    if bad:
+        vcli.refuse(f"Packet 2 seals {len(bad)} book key(s) to this born-native identity without the post-quantum "
+                    f"(v2) scheme ({', '.join(bad[:5])}); refused, nothing registered. Ask the custodian to re-seat "
+                    f"you with a toolbox that seals v2.")
 
 
 def _now_iso() -> str:
@@ -577,6 +642,16 @@ def main(argv=None) -> int:
                        intake_url=None if intake_checked else (args.intake_url or receipt_url),
                        explicit_intake=bool(args.intake_url), vault_root=vcli.resolve_root(args))
 
+    # BORN-NATIVE, checked BEFORE ANY ACT AND BEFORE ANYTHING IS STORED: the chain act below signs, and the
+    # archiving just below files Packet 2 in the vault (where a re-run would read it back from `ctx.state`). So a
+    # Packet 2 with a v1 keyring entry, or missing / wrong PQ words, leaves no half-registered seat and no stored
+    # packet. `keygrants.unwrap_join_keyring` would open a v1 entry with the 96-byte PQ bundle too, so this check is
+    # the ONLY thing standing between a born-native joiner and v1-sealed keys.
+    born_native = is_born_native(ctx, kf)
+    if born_native:
+        refuse_v1_keyring(resp)
+    recipient_key = reader_private(kf, born_native=born_native, pq_words=pq_words_for(ctx, dep))
+
     # ARCHIVE Packet 2 into the vault — AFTER the acceptance check and NEVER under --dry-run. Both walls
     # matter for the same reason: `write_state` relocates the packet's `relay_token` into
     # `keys/relay.token`, and that file refuses to be overwritten by a DIFFERENT token (deliberately — the
@@ -661,8 +736,7 @@ def main(argv=None) -> int:
 
     # 2 · unwrap the Packet-2 keyring (INLINE bootstrap keys) → a locatable keyring file
     from mnem_core.keygrants import unwrap_join_keyring
-    from mnem_core.recipient_keys import recipient_private
-    keys = unwrap_join_keyring(resp, recipient_private(kf))
+    keys = unwrap_join_keyring(resp, recipient_key)
     if keys and not args.dry_run:
         written = []
         if ctx is not None:

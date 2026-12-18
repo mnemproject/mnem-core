@@ -6,7 +6,104 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
-## Unreleased
+## 0.24.0 — 2026-12-18
+
+- PQ-seed encryption keys (post-quantum design PD1, row PQ2; build plan N1). New module `pq_seed`: an identity's
+  encryption identity comes from its SEPARATE 24-word PQ seed, never from the account's own words (D11/D12).
+  `derive_pq_identity(pq_seed)` gives the X25519 keypair and the ML-KEM-1024 keypair from the PQ seed's sr25519 mini
+  secret (or the 24 words): HKDF-SHA256, salt `mnem/pq-seed`, X25519 info `mnem/pq-seed/enc-x25519/v1` (32 bytes),
+  ML-KEM-1024 info `mnem/pq-seed/enc-mlkem1024/v1` (64 bytes, the FIPS 203 seed), each key with its own info.
+  `bundle_from_pq_seed(pq_seed)` (also in `recipient_keys`) is the 96-byte v2 private bundle from the PQ seed alone,
+  the same layout as before, so the existing unwrap code opens grants with it. `pq_seed_enc_key_entry(pq_seed, *,
+  account_public, enc_key_hex=None, added_at=None)` builds the `enc_keys[]` entry with the NEW label
+  `hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1` (`ENC_DERIVATION_PQ_SEED`, the label PD1 records) and refuses, by
+  sr25519 PUBLIC-KEY comparison with `account_public`, a PQ seed that is the account's own seed in any spelling.
+- CONTRACT CHANGE, delivery: `keydelivery.deliverable_hybrid_key` chooses among `enc_keys[]` entries in TIERS by
+  label (`keydelivery.HYBRID_DELIVERY_TIERS`, N1c): tier 1 is the PQ-seed label; tier 2, a TRANSITION fallback, is the
+  old own-seed label `hkdf-sha256(sr25519-mini-secret)/mnem-enc-mlkem1024/v1`, so an identity that already published
+  an own-seed entry (seeded 6-17 Dec 2026) keeps getting v2 grants instead of silently dropping to v1; with neither,
+  v1. The first tier holding a qualifying entry decides; within it the X25519-half-equals-`enc_key` check and the
+  exactly-one rule stay, and two distinct qualifying keys in that tier fall back to v1, NOT to a lower tier (an
+  ambiguous PQ-seed tier never hands the grant to an own-seed key). Tier 2 is one line to delete when no own-seed
+  entry remains published (design post-quantum.md PD1, transition table). New identities never publish an own-seed
+  entry: `pq_seed_enc_key_entry` builds PQ-seed entries only. `keywrap.hybrid_enc_key_entry` and
+  `ENC_DERIVATION_MLKEM` are DEPRECATED (publishing from the account's own seed is forbidden, D12) but kept, with
+  `derive_recipient_keypair(_v2)` and `bundle_from_seed`, so old content stays readable with the retired key.
+- `pq_seed.pq_mini_secret` (and so every PQ-seed function) refuses an all-zero 32-byte mini secret with a
+  `ValueError` (an unset buffer, never a real seed). The frozen vector is unchanged: its seeds are counting bytes,
+  0xA5 repeated and the zero-entropy 24-word phrase, whose mini secret is not all zero bytes.
+- Frozen golden vector `contracts/pq-seed-identity-v1.json` (`format: mnem-core/pq-seed-identity`, version 1) and its
+  generator `contracts/make_pq_seed_identity_v1.py`: three public test seeds -> X25519 public, ML-KEM public sha256,
+  the private and public bundles' sha256, the entry. `tests/test_pq_seed.py` fails if any output changes. No yType
+  `$version` moves: the entry's shape (principal 3.3.0, `enc_keys[].derivation` is a free-form string) is unchanged;
+  the vector carries its own contract header instead (CONTRIBUTING: "things without a marker get one").
+
+- Escrow home grant to the PQ seed (post-quantum build plan N1b, design PD1 and PD7 point 2, inventory row E2).
+  `EscrowConfig` gains `recovery_hybrid_public` and `EscrowConfig.from_pq_seed(signer, pq_seed)` (the PQ seed's 32-byte
+  mini secret or its 24 words): it keeps only the PQ seed's X25519 public key (the grant map key) and its 1600-byte
+  hybrid public key. It refuses a PQ seed that is the signer's own account seed by sr25519 PUBLIC KEY (as
+  `pq_seed_enc_key_entry` does) against the signer's `public_key` (bytes or hex, any case, with or without 0x), and
+  by mini secret against its `seed_hex` (any spelling); a signer exposing neither a readable public key
+  nor a seed is refused, never waved through (needs substrate-interface, the chain extra). Not detected, as in
+  `pqbind.PqSigner.from_words`: an account derived from the same words through a `//` path. `EscrowConfig.home_grant_yobj(home, home_key, existing)`
+  writes the home grant v2 (`keygrants.add_grant(..., hybrid_public=...)`); the module function `home_grant_yobj`
+  takes the same as `hybrid_public=`. New: `recovery_keypair_from_pq_seed` (the 96-byte bundle and the X25519 public,
+  recovery side only), `recovery_hybrid_public_from_pq_seed`, `holds_v2_grant`. `open_home_key` and `open_keyring`
+  open a v2 home grant with the PQ-seed bundle and a v1 one as before, by the grant's recorded scheme.
+- `home_grant_yobj` REFUSES (`EscrowError`, no key material in the message) to add a v1 grant to a home-grant leaf that
+  already holds a v2 one (its `schemes` records v2, or a wrapped key carries the v2 magic): a call site still on
+  `EscrowConfig.from_signer` would otherwise add a second, v1 home grant under another map key, and that one grant
+  opens every escrowed book key. A v1 add to a v1-only leaf, and a v2 add to any leaf, are unchanged. A rewrite keeps
+  the leaf's `schemes` map, so earlier v2 grants still read as v2. No `$version` moves: the leaf is a `keygrants`
+  1.2.0 leaf whose optional `schemes` map already exists.
+- CONTRACT CHANGE, delivery fails closed (design PD1, build plan N1b): `deliver_key` never seals v1 to a requester
+  whose principal carries ANY PQ-seed-labelled `enc_keys[]` entry (`keydelivery.carries_pq_seed_entry`, qualifying or
+  not). It raises `KeyDeliveryError` (defer) and writes nothing when `hybrid=False` (so the archivist's
+  `MNEM_KEY_DELIVERY_HYBRID=0` keeps its meaning only for requesters without one), when no single PQ-seed key
+  qualifies (none, two distinct, or only an old-label key beside the PQ-seed entry), and when the v2 seal raises
+  (an invalid ML-KEM key, a build without ML-KEM). Requesters without a PQ-seed entry keep the N1c tiers: v2 to an
+  old-label key [transition], else v1, and v1 when that v2 seal raises. Tests that pinned the earlier silent v1 for
+  PQ-labelled requesters now pin the refusal.
+- Packet-2 keyring entry by the joiner's entry (inventory row E6): `keygrants.seal_keyring_entry` is the mechanical
+  builder of the `{bookUUID, channel, book_label, sealed_key_b64, sha256[, scheme]}` entry `unwrap_keyring_entry`
+  opens (v2 with `hybrid_public`, else v1 with no `scheme`, as before), and `keydelivery.join_keyring_entry(book,
+  channel, key, recipient)` picks the scheme from the joiner's verified Packet-1 `enc_key` / `enc_keys[]` under the
+  same tier and fail-closed rules: v2 to a PQ-seed joiner (refused, never v1, when that cannot be produced), v2 to an
+  old-label-only joiner [transition], v1 to a joiner with neither. The entry's shape is unchanged (`scheme` was
+  already emitted by the archivist's sealer), so no `$version` moves.
+- Tests (`tests/test_n1b_escrow_sealers.py`) also pin two N1c review gaps: a PQ-labelled entry with the right X25519 half
+  but a 1599-byte key does not qualify and leaves the old tier in play, and an upper-case `enc_key` still finds its
+  hybrid key.
+
+<!-- N1b, join packets (build plan N1b, the join-packet half) -->
+- CONTRACT CHANGE, `join_request` `$version` 1.1.0 -> 1.2.0 (Packet 1, post-quantum build plan N1b): a born-native
+  joiner's packet carries `enc_keys` (exactly ONE PQ-seed hybrid entry, `pq_seed.pq_seed_enc_key_entry`, whose X25519
+  half is `enc_key`), and its `self_signature` is over the new `joinpackets.join_claim_msg_v2` = `mnem-join/v2:
+  {deployment}:{address}:{enc_key}:{created_at}:{scheme}:{derivation}:{sha256 of the 1,600-byte key}`. The 1.1.0
+  claim signed only the 32-byte `enc_key`, so a relay could swap the ML-KEM half; now that swap (or stripping or adding
+  the entry) breaks the signature. New `joinpackets.check_join_request` returns the verified entry or raises
+  `JoinPacketError` with a plain reason (no key or signature in the message); `verify_join_request` is its boolean.
+  A packet carrying `enc_keys` is held to 1.2.0 (malformed entry, wrong label, wrong length or an X25519 half other
+  than `enc_key` refuse). A 1.1.0 packet (no `enc_keys`) verifies exactly as before, marked `[transition: ...]` in
+  `join_claim_msg`. `principal_from_join_request` gives a 1.2.0 packet's principal `enc_keys[]`: the entry rebuilt from
+  the VERIFIED values with `added_at` = the signed `created_at`. Frozen vector `contracts/join-request-1.2.0.json`
+  (generator `contracts/make_join_request_1_2_0.py`, refuses to overwrite without `--force`).
+- `ops.join_request` mints born PQ-native: a SEPARATE 24-word PQ seed beside the account words; `enc_key` and the
+  hybrid entry come from it (no longer from the account seed). The PQ words are never printed or logged and are not
+  returned: they go to a key-custody copy (`…-pq-words.json`) and the operator vault (`keys/pq-words.json`, 0600, via
+  `operator_vault.write_pq_words`), or `<dep>/pq-words.json` for a legacy workspace. The backup gate's kinds add
+  `pq_seed`. `post_packet` sends a 1.2.0 packet; a born-native identity whose PQ words are missing or do not give its
+  enc key is refused (never sent without the entry). `--same-key-as` carries a born-native source's PQ words and
+  marker. `ops.register_join` opens Packet 2 with the PQ-seed bundle for a born-native identity and refuses, before
+  any act, a Packet 2 whose keyring holds a non-v2 entry. `join-keys.json` records `enc_derivation` =
+  `hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1` and `pq_native: {since}` for such a mint.
+- `operator_vault`: the born-native marker `identity.json` `pq_native: {since: <ISO instant>}` (`PQ_NATIVE_FIELD`),
+  written ONLY at creation through `init_identity(..., pq_native_since=...)` (refused for an existing record without
+  it; `write_identity` refuses to add, change or drop it); readers `is_pq_native`, `pq_native_since`,
+  `read_pq_native`. Never inferred from `keys/pq-words.json`. `required_backup_kinds(identity)` adds `pq_seed` for a
+  born-native identity, and `is_backed_up` / `require_backed_up` / `record_backup`'s default kinds follow it.
+
+## 0.23.0 — 2026-12-13
 
 - `machine` 1.4.0 and `machine_capacity` 1.0.0 (machine-agents design, step MC1). Both are BOOK-LOCAL types of the
   directory book (`directory_machine.py`), so no YIP is involved: the `/ytypes/machine/` on yettagam.net is the fleet's
@@ -76,8 +173,7 @@ below 0.17.0 is a step of that move rather than a separate feature release.
   holds both an author capability (`work_codebook`, `open_pr`) and a reviewer one (`review_pr`, `land_pr`). Display and
   guidance only: the chain's seats stay the gate. `build_agent_identity` takes the five as optional keyword arguments
   and `_rebuilt` re-checks them, so `file_agent_identity` files the commission as a re-file of the same leaf.
-  The archivist's golden row for `agent_identity` moves to 1.2.0 when it takes this version. No release number is
-  chosen here.
+  The archivist's golden row for `agent_identity` moves to 1.2.0 when it takes this version.
 - `drive_types`: `.cube` (colour LUT, plain text) joins the `sidecars` category, judged by its bytes like `.srt`. `.rtf` stays refused.
 
 ## 0.22.0 — 2026-12-13

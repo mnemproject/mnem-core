@@ -42,6 +42,17 @@ OPERATOR vault is the identity plane the rest of the tooling binds to. `--identi
 (unchanged) and the vault's `identity.json backed_up[]`, which is what `require_backed_up` gates the packet
 release on.
 
+THE PQ SEED (post-quantum design PD1/PD2, build plan N1b). A fresh mint is BORN PQ-NATIVE: beside the account words
+it mints a SEPARATE 24-word PQ seed, and the identity's encryption keys (the X25519 `enc_key` and the ML-KEM-1024
+key) come from that seed alone (`mnem_core.pq_seed`); the account words keep signing. The PQ words are never printed,
+logged or put in argv: like the account words they go to the key-custody copy (`…-pq-words.json` beside
+`…-join-keys.json`) and to the operator vault (`keys/pq-words.json`, 0600, `operator_vault.write_pq_words`; a legacy
+workspace keeps `<dep>/pq-words.json`), and the identity record gets the born-native marker (`pq_native: {since}`).
+The backup gate covers both phrases. Packet 1 then carries the PQ-seed hybrid entry and is signed as join_request
+1.2.0 (`joinpackets.join_claim_msg_v2`, which binds the hybrid key's hash). A packet for an identity minted PQ-native
+is never sent without that entry (fail closed). An identity minted before this (its enc key from the account words)
+still sends a 1.1.0 packet [transition].
+
 Run it with a venv that has the content deps + substrate-interface (any service venv from ops/setup.sh,
 e.g. services/bootstrap/.venv/bin/python).
 """
@@ -59,6 +70,15 @@ from mnem_core import operator_vault as ov
 PENDING_NAME = ".key-backup-pending.json"   # marker: keys minted, backup NOT yet confirmed (gate closed)
 ACKS_NAME = "key-backup-acks.json"          # append-only custody acks (WHERE + fingerprint, never secrets)
 RECEIPT_NAME = "intake-receipt.json"        # the deposit receipt {intake_url, deployment, uuid, poll_token}
+#: A LEGACY workspace's PQ words (no operator vault sink): `<dep>/pq-words.json` (0600), the same file name the vault
+#: uses under `keys/`. Never a field of join-keys.json (operator_vault.PQ_WORDS_NAME's rule).
+PQ_WORDS_WORKSPACE_NAME = ov.PQ_WORDS_NAME
+#: The `enc_derivation` recorded in join-keys.json for an enc key derived from the PQ seed: the PQ-seed hybrid label
+#: (`pq_seed.ENC_DERIVATION_PQ_SEED`), whose X25519 half the enc key is. Literal here so this module imports light;
+#: tests pin it equal.
+ENC_DERIVATION_PQ = "hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1"
+#: The backup kinds of a PQ mint: the account seed, the enc key, and the PQ seed it comes from.
+PQ_MINT_KINDS = ["sr25519_seed", "x25519_enc_key", ov.PQ_SEED_BACKUP_KIND]
 
 
 # ---- the URL-first flow (the custodian's public inbox) --------------------------------------------
@@ -112,7 +132,7 @@ def post_packet(dep: str, intake_url: str, disco: dict, *, invite: "str | None" 
     packet = build_join_request(disco["deployment"], kp.ss58_address, s["enc_public_hex"],
                                 created_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                 profile={k: v for k, v in (s.get("profile") or {}).items() if v},
-                                project_uuid=project_uuid)
+                                project_uuid=project_uuid, enc_keys=packet_enc_keys(dep, s))
     sign_join_request(packet, lambda m: kp.sign(m).hex())
     url = f"{intake_url.rstrip('/')}/join/{disco['deployment']}"
     if invite:
@@ -158,8 +178,75 @@ def poll_inbox(dep: str) -> int:
     return 0
 
 
+def _workspace_pq_path(dep: str) -> str:
+    return os.path.join(os.path.expanduser(dep), PQ_WORDS_WORKSPACE_NAME)
+
+
+def _pq_words_file_of(dep: str) -> "str | None":
+    """Where the workspace identity's PQ words are: the vault's `keys/pq-words.json` for a seat, else the legacy
+    `<dep>/pq-words.json`; None when there are none."""
+    seat = vcli.read_workspace_seat(dep)
+    if seat is not None:
+        path = os.path.join(ov.keys_dir(seat["vault"], seat["deployment"], seat["identity"]), ov.PQ_WORDS_NAME)
+        if os.path.exists(path):
+            return path
+    legacy = _workspace_pq_path(dep)
+    return legacy if os.path.exists(legacy) else None
+
+
+def read_pq_words(dep: str) -> "str | None":
+    """The workspace identity's PQ words (the 24-word phrase), or None. From the vault the seat names, else the
+    legacy workspace file. For key derivation in process only: never print, log or return them to a page."""
+    seat = vcli.read_workspace_seat(dep)
+    rec = None
+    if seat is not None:
+        rec = ov.read_pq_words(seat["vault"], seat["deployment"], seat["identity"])
+    if rec is None and os.path.exists(_workspace_pq_path(dep)):
+        with open(_workspace_pq_path(dep), encoding="utf-8") as f:
+            rec = json.load(f)
+    words = (rec or {}).get("pq_mnemonic")
+    return " ".join(str(words).split()) if words else None
+
+
+def is_pq_minted(secrets: dict) -> bool:
+    """True when the join keys record their enc key as derived from the PQ seed (a born-native mint). Read from the
+    keys' own `enc_derivation`, never from whether PQ words exist (a bound operator identity has PQ words and an
+    account-seed enc key)."""
+    return (secrets or {}).get("enc_derivation") == ENC_DERIVATION_PQ
+
+
+def packet_enc_keys(dep: str, secrets: dict) -> "list | None":
+    """Packet 1's `enc_keys` for the workspace identity: the ONE PQ-seed hybrid entry (`pq_seed.pq_seed_enc_key_entry`,
+    from its PQ words) for a born-native identity, or None for one minted before N1b [transition: a 1.1.0 packet
+    for an identity whose enc key comes from its account words; delete once every identity has migrated, design
+    post-quantum.md PD2].
+
+    FAIL CLOSED: an identity whose keys say its enc key comes from the PQ seed never sends a packet without the
+    entry. Its PQ words missing, or not giving its enc key, refuses here with a plain message (no word, no key)."""
+    if not is_pq_minted(secrets):
+        return None
+    from mnem_core.pq_seed import derive_pq_identity, pq_seed_enc_key_entry
+    from substrateinterface import Keypair
+    words = read_pq_words(dep)
+    if not words:
+        vcli.refuse("this identity's enc key comes from its PQ seed, and its PQ words are not in the vault or the "
+                    "workspace; refusing to send a join request without its hybrid key")
+    entry = None
+    try:
+        account_public = bytes(Keypair.create_from_mnemonic(str(secrets["sr25519_mnemonic"])).public_key)
+        if derive_pq_identity(words).x25519_public.hex() == str(secrets.get("enc_public_hex") or "").lower():
+            entry = pq_seed_enc_key_entry(words, account_public=account_public,
+                                          enc_key_hex=str(secrets["enc_public_hex"]).lower())
+    except Exception:  # noqa: BLE001 — never echo the reason, which may quote the words
+        entry = None
+    if entry is None:
+        vcli.refuse("this identity's PQ words do not give its enc key (or cannot be read as a PQ seed); refusing to "
+                    "send a join request without a hybrid key that matches it")
+    return [entry]
+
+
 def render_join_packet(name: str, sr25519_address: str, enc_public_hex: str,
-                       profile: dict | None = None) -> str:
+                       profile: dict | None = None, enc_keys: "list | None" = None) -> str:
     """The PUBLIC join-request package (Packet 1) — pure markdown, no secrets. Hand this to the host
     operator; it is everything they need to fund + grant + key you (their side = Workflow 1b 'Granting a
     SECOND operator')."""
@@ -172,6 +259,9 @@ def render_join_packet(name: str, sr25519_address: str, enc_public_hex: str,
         f"- **sr25519 address** (my on-chain identity — grant actant/listener to this): `{sr25519_address}`",
         f"- **X25519 enc_key** (seal the content key to this): `{enc_public_hex}`",
     ]
+    for entry in enc_keys or []:
+        lines.append(f"- **PQ-seed hybrid key** (`enc_keys[]` entry, scheme `{entry['scheme']}`, derivation "
+                     f"`{entry['derivation']}`; seal v2 to this, never v1): `{entry['key']}`")
     if profile:
         shown = {k: v for k, v in profile.items() if v}
         if shown:
@@ -196,8 +286,16 @@ def generate_join_request(dep: str, name: str, profile: dict | None = None,
       into the OPERATOR VAULT, and the workspace gets only `seat.json`, naming that identity. No key lands in
       the workspace.
     - without it (module callers that still read the workspace copy, the Reading Room until I3): the legacy
-      `<dep>/join-keys.json` (0600)."""
-    from mnem_core.keywrap import ENC_DERIVATION, derive_recipient_keypair
+      `<dep>/join-keys.json` (0600).
+
+    THE PQ SEED (design PD1/PD2, build plan N1b). The mint is born PQ-native: a SEPARATE 24-word PQ seed is minted
+    beside the account words, and `enc_key` (with the hybrid `enc_keys[]` entry) comes from it, never from the
+    account seed. Its words go where the account words go, never to the screen: the key-custody copy
+    (`…-pq-words.json`), then `keys_sink(secrets, pq_words=…)` (the vault's `keys/pq-words.json`, and the
+    born-native marker on the identity record), or the legacy `<dep>/pq-words.json` (0600). They are NOT returned:
+    a caller that shows them to the person (the Reading Room) reads them from where the mint wrote them, as it reads
+    the account words. The return value adds the PUBLIC `enc_keys` and the custody copy's path."""
+    from mnem_core.pq_seed import derive_pq_identity, pq_seed_enc_key_entry
     try:
         from substrateinterface import Keypair
     except Exception as e:  # noqa: BLE001
@@ -229,14 +327,22 @@ def generate_join_request(dep: str, name: str, profile: dict | None = None,
     # trees now use the same discriminator, so a person reading one can find the other.
     mnemonic = new_mnemonic()               # 24 words (content.seed_words.MNEMONIC_WORDS)
     kp = Keypair.create_from_mnemonic(mnemonic)
-    # the enc key is DERIVED from the words (key-recovery-audit R2): the words alone recover the identity
-    enc_priv, enc_pub = derive_recipient_keypair(bytes(kp.seed_hex))
+    # THE PQ SEED: a separate 24-word phrase, and the WHOLE encryption identity comes from it (PD1): the enc key
+    # is DERIVED from the PQ words (so the two phrases together recover the identity), never from the account
+    # seed. `pq_seed_enc_key_entry` refuses a PQ seed that is the account's own (compared by key).
+    pq_words = new_mnemonic()
+    pq_ident = derive_pq_identity(pq_words)
+    enc_priv, enc_pub = pq_ident.x25519_private, pq_ident.x25519_public
+    entry = pq_seed_enc_key_entry(pq_words, account_public=bytes(kp.public_key), enc_key_hex=enc_pub.hex())
+    del pq_ident
 
     ident = identity_dirname(label, kp.ss58_address)
     vpath = _vault_path(who="joiner", deployment=name, purpose="join-keys", ext="json", identity=ident)
-    if os.path.exists(vpath):
-        raise SystemExit(f"{vpath} already exists — this exact identity is already in the key vault. "
-                         f"Refusing to overwrite it.")
+    pq_vpath = _vault_path(who="joiner", deployment=name, purpose="pq-words", ext="json", identity=ident)
+    for existing in (vpath, pq_vpath):
+        if os.path.exists(existing):
+            raise SystemExit(f"{existing} already exists — this exact identity is already in the key vault. "
+                             f"Refusing to overwrite it.")
 
     secrets = {
         "name": name,
@@ -244,9 +350,14 @@ def generate_join_request(dep: str, name: str, profile: dict | None = None,
         "sr25519_mnemonic": mnemonic,
         "enc_public_hex": enc_pub.hex(),
         "enc_private_hex": enc_priv.hex(),
-        "enc_derivation": ENC_DERIVATION,
+        "enc_derivation": ENC_DERIVATION_PQ,
         "profile": profile or {},
+        # the BORN-NATIVE marker, written by this mint and carried with its keys (a public fact, no secret), so the
+        # vault record written from them (now, or by a later repair of a legacy workspace) gets it explicitly
+        "pq_native": {"since": ov._now_iso()},
     }
+    pq_record = {"name": name, "pq_mnemonic": pq_words, "for_address": kp.ss58_address,
+                 "derivation": ENC_DERIVATION_PQ}
     # KEY VAULT — FIRST home, MANDATORY (P1, session-identity plan G2: the best-effort deposit left real
     # vaults empty). The identity lands at its structured, self-identifying path
     # (`<$MNEM_VAULT|~/mnem>/joiner/<name>/<name>-join-keys.json`) BEFORE anything else is written, so a
@@ -259,29 +370,47 @@ def generate_join_request(dep: str, name: str, profile: dict | None = None,
         # Remember WHERE it landed. `_print_backup_gate` runs again on every re-run while the join is
         # pending, and a recomputed path is exactly how it came to name a file the keys were not in.
         secrets["vault_copy"] = vpath
+        # the PQ words' custody copy: its OWN file beside the join keys (never a field of join-keys.json)
+        try:
+            pq_vpath = _vault_deposit(json.dumps(pq_record, indent=2), who="joiner", deployment=name,
+                                      purpose="pq-words", ext="json", identity=ident)
+        except BaseException:
+            os.remove(vpath)
+            raise
+        secrets["pq_vault_copy"] = pq_vpath
     except Exception as e:  # noqa: BLE001
         remove_if_empty(new_custody_dirs)
         raise SystemExit(f"could not write the identity to the key vault ({e}) — ABORTING the mint before "
                          f"anything is written. Fix the vault (MNEM_VAULT={os.environ.get('MNEM_VAULT', '~/mnem')},"
                          f" permissions) and re-run.") from e
     old = os.umask(0o077)
-    written = [vpath]
+    written = [vpath, pq_vpath]
     try:
         if keys_sink is not None:
-            root, ident_dir = keys_sink(secrets)
-            written.append(ov.keys_dir(root, name, ident_dir) + os.sep + ov.JOIN_KEYS_NAME)
+            root, ident_dir = keys_sink(secrets, pq_words=pq_words)
+            keyfile = ov.keys_dir(root, name, ident_dir) + os.sep + ov.JOIN_KEYS_NAME
+            written.append(keyfile)
+            # FAIL CLOSED: the sink must have kept the PQ words, the only source of this identity's enc key
+            kept = (ov.read_pq_words(root, name, ident_dir) or {}).get("pq_mnemonic")
+            if not kept or " ".join(str(kept).split()) != " ".join(pq_words.split()):
+                raise SystemExit("the operator vault did not keep this identity's PQ words; the mint is rolled back")
+            written.append(ov.keys_dir(root, name, ident_dir) + os.sep + ov.PQ_WORDS_NAME)
             vcli.write_workspace_seat(dep, deployment=name, identity=ident_dir, address=kp.ss58_address, root=root)
             written.append(seatfile)
-            keyfile = written[1]
         else:
             with open(keyfile, "w", encoding="utf-8") as f:
                 json.dump(secrets, f, indent=2)
             written.append(keyfile)
+            pq_file = _workspace_pq_path(dep)
+            fd = os.open(pq_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            written.append(pq_file)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(pq_record, f, indent=2)
         # OPEN THE BACKUP GATE: mark the identity as minted-but-not-yet-backed-up. The public packet stays
         # withheld until `confirm_backup` clears this. Fingerprint = the PUBLIC address + enc pub (never secret).
         with open(os.path.join(os.path.expanduser(dep), PENDING_NAME), "w", encoding="utf-8") as f:
-            json.dump({"name": name, "keyfile": keyfile, "vault_copy": vpath,
-                       "kinds": ["sr25519_seed", "x25519_enc_key"],
+            json.dump({"name": name, "keyfile": keyfile, "vault_copy": vpath, "pq_vault_copy": pq_vpath,
+                       "kinds": list(PQ_MINT_KINDS),
                        "fingerprint": {"sr25519_address": kp.ss58_address, "enc_public_hex": enc_pub.hex()}},
                       f, indent=2)
     except BaseException:
@@ -301,8 +430,10 @@ def generate_join_request(dep: str, name: str, profile: dict | None = None,
         raise
     finally:
         os.umask(old)
+    del pq_words, pq_record
     return {"sr25519_address": kp.ss58_address, "enc_public_hex": enc_pub.hex(), "keyfile": keyfile,
-            "vault_copy": vpath}
+            "vault_copy": vpath, "pq_vault_copy": pq_vpath, "enc_keys": [entry],
+            "pq_native": dict(secrets["pq_native"])}
 
 
 # ---- the SAME KEY on a second archive (`--same-key-as <deployment>/<identity>`) -----------------------
@@ -330,7 +461,7 @@ def source_label(identity: str) -> str:
     return label if sep and label else identity
 
 
-def check_same_keys(secrets: dict) -> None:
+def check_same_keys(secrets: dict, pq_words: "str | None" = None) -> None:
     """Refuse keys that do not hold together, BEFORE they are used anywhere: the mnemonic must give the
     recorded sr25519 address, the X25519 private key must give the recorded public key, and a key recorded
     as DERIVED from the words must still be that derivation. A hand-edited or half-replaced join-keys.json
@@ -377,7 +508,22 @@ def check_same_keys(secrets: dict) -> None:
         vcli.refuse("the source identity's X25519 private key does not give its recorded public key; refusing "
                     "to reuse it")
     derivation = secrets.get("enc_derivation")
-    if derivation:
+    if derivation == ENC_DERIVATION_PQ:
+        # a born-native identity: its enc key comes from its PQ seed, which must be there and give it
+        if not pq_words:
+            vcli.refuse("the source identity's enc key is recorded as derived from its PQ seed, and the vault holds "
+                        "no PQ words for it; refusing to reuse it")
+        from mnem_core.pq_seed import derive_pq_identity
+        same = False
+        try:
+            ident = derive_pq_identity(pq_words)
+            same = (ident.x25519_private, ident.x25519_public) == (priv, pub)
+        except Exception:  # noqa: BLE001 — never echo the reason, which may quote the words
+            same = False
+        if not same:
+            vcli.refuse("the source identity's enc key is recorded as derived from its PQ seed, and it is not; "
+                        "refusing to reuse it")
+    elif derivation:
         if derivation != ENC_DERIVATION:
             vcli.refuse(f"the source identity's enc key names a derivation this tool does not know "
                         f"({derivation!r}); refusing to reuse it")
@@ -393,7 +539,7 @@ def _matching_backup(src: dict, address: str, enc_public_hex: str) -> "dict | No
     for ack in src.get("backed_up") or []:
         kinds = {str(k) for k in (ack.get("kinds") or ())}
         fp = ack.get("fingerprint") or {}
-        if not set(ov.REQUIRED_BACKUP_KINDS).issubset(kinds) or not ov._ack_where(ack).strip():
+        if not set(ov.required_backup_kinds(src)).issubset(kinds) or not ov._ack_where(ack).strip():
             continue
         if str(fp.get("sr25519_address") or "") != address:
             continue
@@ -427,7 +573,9 @@ class SameKeySource:
         secrets = ov.read_join_keys(self.root, self.sdep, self.sident)
         if not secrets:
             vcli.refuse(f"the operator vault holds no keys for {self.sdep}/{self.sident}")
-        check_same_keys(secrets)
+        pq_rec = ov.read_pq_words(self.root, self.sdep, self.sident) if is_pq_minted(secrets) else None
+        self.pq_words = (pq_rec or {}).get("pq_mnemonic") or None
+        check_same_keys(secrets, self.pq_words)
         self.address = str(secrets["sr25519_address"])
         self.enc_public_hex = str(secrets["enc_public_hex"])
         if str(src.get("ss58") or "") != self.address:
@@ -514,7 +662,8 @@ def join_with_same_key(args, profile: dict, source: "SameKeySource") -> dict:
     seatfile = os.path.join(dep_dir, vcli.SEAT_NAME)
     wrote_seat = False
     try:
-        vroot, ident = sink(new)
+        # a born-native source brings its PQ words (the only source of its enc key) and its marker (in `new`)
+        vroot, ident = sink(new, pq_words=source.pq_words)
         os.makedirs(dep_dir, exist_ok=True)
         vcli.write_workspace_seat(args.dep, deployment=args.name, identity=ident, address=address, root=vroot)
         wrote_seat = True
@@ -622,14 +771,14 @@ class VaultSink:
         self.args, self.deployment, self.created, self.parents = args, deployment, None, []
         self.kind = kind          # `ov.MACHINE` for a machine identity (the room's machine mint); None = operator
 
-    def __call__(self, secrets: dict):
+    def __call__(self, secrets: dict, pq_words: "str | None" = None):
         root = vault_preflight(self.args)
         d = ov.identity_dir(root, self.deployment,
                             ov.identity_dirname(vault_label(self.args, secrets), secrets["sr25519_address"]))
         existed = os.path.exists(d)
         parents = missing_dirs(os.path.dirname(d))
         try:
-            out = vault_record_mint(self.args, self.deployment, secrets, kind=self.kind)
+            out = vault_record_mint(self.args, self.deployment, secrets, kind=self.kind, pq_words=pq_words)
         except BaseException:
             if not existed:
                 shutil.rmtree(d, ignore_errors=True)
@@ -706,7 +855,8 @@ def vault_preflight(args) -> str:
         vcli.refuse(f"cannot create the operator vault at {root}: {e}")
 
 
-def vault_record_mint(args, deployment: str, secrets: dict, kind: "str | None" = None) -> "tuple[str, str]":
+def vault_record_mint(args, deployment: str, secrets: dict, kind: "str | None" = None,
+                      pq_words: "str | None" = None) -> "tuple[str, str]":
     """Record a minted identity in the operator vault — the identity dir, `identity.json` (`backed_up`
     EMPTY: the gate is shut until confirmed) and `keys/join-keys.json` (0600 under a 0700 `keys/`).
     Returns `(root, identity_dir_name)`.
@@ -714,14 +864,37 @@ def vault_record_mint(args, deployment: str, secrets: dict, kind: "str | None" =
     IDEMPOTENT, because it is also the REPAIR path: a re-run short-circuits at the existing keyfile and
     returns before the mint, so if the vault write ever failed the identity would otherwise be absent from
     the tree forever (V4's importer does not exist yet) and every vault gate downstream would silently
-    degrade to a no-op. `init_identity` merges rather than rebuilds, so calling this on every run is safe."""
+    degrade to a no-op. `init_identity` merges rather than rebuilds, so calling this on every run is safe.
+
+    A born-native mint (N1b): the keys carry the marker the mint wrote (`pq_native: {since}`), which goes to the NEW
+    identity record (`init_identity(pq_native_since=…)`, never added to an existing one), and `pq_words` go to
+    `keys/pq-words.json` (0600). Identical words already there are left alone (the repair re-run); different ones
+    refuse."""
     root = vault_preflight(args)
+    since = (secrets.get("pq_native") or {}).get("since") if isinstance(secrets.get("pq_native"), dict) else None
+    extra = {"kind": kind} if kind else {}
+    if since:
+        extra["pq_native_since"] = since
     name = vcli.ensure_identity(root, deployment, label=vault_label(args, secrets),
                                 ss58=secrets["sr25519_address"],
                                 enc_public_hex=secrets.get("enc_public_hex"),
-                                profile=secrets.get("profile") or {}, **({"kind": kind} if kind else {}))
+                                profile=secrets.get("profile") or {}, **extra)
     ov.write_join_keys(root, deployment, name, secrets)
+    if pq_words:
+        _record_pq_words(root, deployment, name, pq_words, secrets["sr25519_address"])
     return root, name
+
+
+def _record_pq_words(root: str, deployment: str, identity: str, pq_words: str, address: str) -> None:
+    """`operator_vault.write_pq_words`, idempotent for the SAME words (a repair re-run); other words refuse (a key
+    may be bound from the ones there). No message quotes a word."""
+    words = " ".join(str(pq_words).split())
+    have = (ov.read_pq_words(root, deployment, identity) or {}).get("pq_mnemonic")
+    if have:
+        if " ".join(str(have).split()) != words:
+            vcli.refuse(f"{deployment}/{identity} already holds other PQ words; refusing to replace them")
+        return
+    ov.write_pq_words(root, deployment, identity, words, for_address=address)
 
 
 def vault_record_or_warn(args, deployment: str) -> None:
@@ -734,7 +907,12 @@ def vault_record_or_warn(args, deployment: str) -> None:
     if vcli.read_workspace_seat(args.dep) is not None:
         return                  # the keys were written INTO the vault by the mint; there is nothing to repair
     try:
-        root, ident = vault_record_mint(args, deployment, _read_secrets(args.dep))
+        legacy_pq = _workspace_pq_path(args.dep)
+        pq_words = None
+        if os.path.exists(legacy_pq):
+            with open(legacy_pq, encoding="utf-8") as f:
+                pq_words = (json.load(f) or {}).get("pq_mnemonic")
+        root, ident = vault_record_mint(args, deployment, _read_secrets(args.dep), pq_words=pq_words)
         print(f"# operator vault: recorded as {deployment}/{ident} under {root}", file=sys.stderr)
     except (Exception, SystemExit) as e:   # noqa: BLE001 — including vcli.refuse's SystemExit
         print(f"# ! the operator vault was NOT updated ({type(e).__name__}: {e}).\n"
@@ -839,7 +1017,9 @@ def _load_public(dep: str) -> dict:
     without handing any secret onward."""
     s = _read_secrets(dep)
     return {"sr25519_address": s["sr25519_address"], "enc_public_hex": s["enc_public_hex"],
-            "profile": s.get("profile") or {}, "vault_copy": s.get("vault_copy"), "keyfile": _keyfile_of(dep)}
+            "profile": s.get("profile") or {}, "vault_copy": s.get("vault_copy"), "keyfile": _keyfile_of(dep),
+            "pq_vault_copy": s.get("pq_vault_copy"), "pq_words_file": _pq_words_file_of(dep),
+            "pq_native": is_pq_minted(s)}
 
 
 def _print_backup_gate(dep: str, pub: dict, name: str) -> None:
@@ -858,18 +1038,29 @@ def _print_backup_gate(dep: str, pub: dict, name: str) -> None:
     vault_copy = pub.get("vault_copy")
     if vault_copy:
         print(f"  Vault copy (canonical, self-identifying): {vault_copy}", file=sys.stderr)
+    pq_file = pub.get("pq_words_file") or (_pq_words_file_of(dep) if pub.get("pq_native") else None)
+    if pub.get("pq_native") or pq_file:
+        # WHERE the PQ words are, never the words themselves
+        print(f"  PQ WORDS (your SEPARATE 24-word PQ seed — your enc key comes from it) live at: "
+              f"{pq_file or '(not found)'} (0600)", file=sys.stderr)
+        if pub.get("pq_vault_copy"):
+            print(f"  PQ words vault copy: {pub['pq_vault_copy']}", file=sys.stderr)
     print("  These are UNRECOVERABLE if lost — the seed signs as you, the enc-private decrypts the content "
           "key.", file=sys.stderr)
-    print("\n  1. Back that file up off-system NOW (password manager, offline USB, printed paper wallet…).",
+    if pub.get("pq_native"):
+        print("  The PQ words are the ONLY key to the books shared with you from today: if you lose them, nothing "
+              "can recover them and you would need a new identity. Keep both phrases.", file=sys.stderr)
+    print("\n  1. Back those files up off-system NOW (password manager, offline USB, printed paper wallet…).",
           file=sys.stderr)
     print("  2. Then release the packet:", file=sys.stderr)
     print(f'       DEP={dep} {os.path.basename(sys.argv[0]) or "join-request.py"} --name "{name}" '
           f'--confirm-backup "<where you stored it>"', file=sys.stderr)
 
 
-def _emit_packet(name: str, pub: dict) -> None:
+def _emit_packet(name: str, pub: dict, enc_keys: "list | None" = None) -> None:
     print("=" * 78, file=sys.stderr)
-    print(render_join_packet(name, pub["sr25519_address"], pub["enc_public_hex"], pub.get("profile")))
+    print(render_join_packet(name, pub["sr25519_address"], pub["enc_public_hex"], pub.get("profile"),
+                             enc_keys=enc_keys))
     print("=" * 78, file=sys.stderr)
     print("\n↑ copy the block between the rules and send it to the operator who runs the archive.",
           file=sys.stderr)
@@ -1063,7 +1254,7 @@ def main(argv=None) -> int:
                   f"Packet 2 with:\n#   DEP={args.dep} {os.path.basename(sys.argv[0])} --poll",
                   file=sys.stderr)
             return 0
-        _emit_packet(args.name, _load_public(args.dep))
+        _emit_packet(args.name, _load_public(args.dep), packet_enc_keys(args.dep, _read_secrets(args.dep)))
         print(f"# (packet PRINTED, not deposited — no intake known. To deposit at an intake, re-run "
               f"with --intake-url <url>.)", file=sys.stderr)
         return 0

@@ -23,6 +23,7 @@ graduation case for a YIP (yettagam-yip-submission) — until then they resolve 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Callable, Optional
 from uuid import UUID, uuid5
@@ -45,18 +46,98 @@ JOIN_REQUEST_STATUSES = ("pending", "in_progress", "accepted", "rejected")
 JOIN_RESPONSE_STATUSES = ("accepted", "rejected", "needs_info")
 
 
+#: Packet 1's hybrid key (post-quantum design PD1/PD2, build plan N1b): the ONE `enc_keys[]` entry a born-native
+#: joiner carries, as `pq_seed.pq_seed_enc_key_entry` builds it. Literal copies of `keywrap.ENC_KEY_SCHEME_HYBRID`
+#: and `pq_seed.ENC_DERIVATION_PQ_SEED` (frozen labels), so this module stays stdlib-only for the keyless intake;
+#: `tests/test_joinpackets.py` pins them equal to the originals.
+JOIN_HYBRID_SCHEME = "x25519+ml-kem-1024"
+JOIN_HYBRID_DERIVATION = "hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1"
+#: X25519 public (32) || ML-KEM-1024 public (1,568).
+JOIN_HYBRID_KEY_LEN = 1600
+_X25519_LEN = 32
+#: The fields a Packet 1 `enc_keys[]` entry may carry. `added_at` is tolerated and IGNORED (it is not signed; the
+#: principal's entry takes the signed `created_at` instead).
+_ENTRY_FIELDS = frozenset({"scheme", "key", "derivation", "added_at"})
+
+
+class JoinPacketError(ValueError):
+    """A Packet 1 that must not be acted on. The message is plain and names no secret (a packet holds none, and
+    the message never quotes a key or a signature)."""
+
+
 def join_claim_msg(deployment: str, address: str, enc_key: str, created_at: str) -> bytes:
     """What the joiner's sr25519 `address` signs to attest control of the keypair it presents (mirrors
     `principal._claim_msg`). Binds every identity fact so a stored packet can't be edited on the public
-    intake without breaking the signature — the loop re-checks this before acting on the packet."""
+    intake without breaking the signature — the loop re-checks this before acting on the packet.
+
+    [transition: the join_request 1.1.0 claim (no hybrid key); delete with 1.1.0 support once no pending 1.1.0
+    packet remains on any chain, design post-quantum.md section 4 "Transition-only rules"] A packet WITH
+    `enc_keys` is signed over `join_claim_msg_v2` instead, and never verifies under this one."""
     return f"mnem-join:{deployment}:{address}:{enc_key}:{created_at}".encode("utf-8")
+
+
+def hybrid_key_sha256(key_hex: str) -> str:
+    """The SHA-256 (hex) of the 1,600-byte hybrid public key named by `key_hex`, the value the v2 claim signs."""
+    return hashlib.sha256(bytes.fromhex(key_hex)).hexdigest()
+
+
+def join_claim_msg_v2(deployment: str, address: str, enc_key: str, created_at: str, *, scheme: str,
+                      derivation: str, hybrid_key_sha256: str) -> bytes:
+    """The claim a join_request 1.2.0 packet signs (N1b): everything `join_claim_msg` binds, plus the hybrid entry's
+    `scheme`, its `derivation` label and the SHA-256 of its 1,600-byte key. The 32-byte `enc_key` alone left the
+    1,568-byte ML-KEM half unsigned, so a relay could swap it and have the custodian seal v2 grants to its own
+    key; with the hash in the claim that swap breaks `self_signature`. Its own prefix (`mnem-join/v2:`), so a v2
+    signature never verifies as a 1.1.0 claim and the reverse."""
+    return (f"mnem-join/v2:{deployment}:{address}:{enc_key}:{created_at}:"
+            f"{scheme}:{derivation}:{hybrid_key_sha256}").encode("utf-8")
+
+
+def _packet_entry(yobj: dict) -> Optional[dict]:
+    """The packet's ONE hybrid entry, checked for shape, as `{scheme, key, derivation}` (lower-case hex key), or
+    None for a packet without `enc_keys` (a 1.1.0 packet). Raises `JoinPacketError` on anything else: a packet
+    that carries `enc_keys` claims 1.2.0 and is held to it (fail closed), never read as a 1.1.0 one."""
+    if "enc_keys" not in yobj:
+        return None
+    entries = yobj.get("enc_keys")
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        raise JoinPacketError("the join request's enc_keys must hold exactly one hybrid key entry")
+    entry = entries[0]
+    if set(entry) - _ENTRY_FIELDS:
+        raise JoinPacketError("the join request's hybrid key entry carries fields it may not carry")
+    if entry.get("scheme") != JOIN_HYBRID_SCHEME or entry.get("derivation") != JOIN_HYBRID_DERIVATION:
+        raise JoinPacketError("the join request's hybrid key entry is not a PQ-seed x25519+ml-kem-1024 key")
+    key_hex = entry.get("key")
+    try:
+        key = bytes.fromhex(key_hex) if isinstance(key_hex, str) else b""
+    except ValueError:
+        key = b""
+    if len(key) != JOIN_HYBRID_KEY_LEN:
+        raise JoinPacketError(f"the join request's hybrid key is not {JOIN_HYBRID_KEY_LEN} bytes")
+    enc_key = str(yobj.get("enc_key") or "").lower()
+    if key[:_X25519_LEN].hex() != enc_key:
+        raise JoinPacketError("the join request's hybrid key does not carry its enc_key as the X25519 half")
+    return {"scheme": JOIN_HYBRID_SCHEME, "key": key.hex(), "derivation": JOIN_HYBRID_DERIVATION}
+
+
+def _claim_for(yobj: dict, entry: Optional[dict]) -> bytes:
+    if entry is None:
+        return join_claim_msg(yobj["deployment"], yobj["address"], yobj["enc_key"], yobj["created_at"])
+    return join_claim_msg_v2(yobj["deployment"], yobj["address"], yobj["enc_key"], yobj["created_at"],
+                             scheme=entry["scheme"], derivation=entry["derivation"],
+                             hybrid_key_sha256=hybrid_key_sha256(entry["key"]))
 
 
 # ---- the type definitions (embedded schemas; inherit base) ----------------------------------------
 
 JOIN_REQUEST_LOCAL_TYPE: dict = {
     "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
-    "$version": "1.1.0",
+    # 1.2.0 (post-quantum build plan N1b): `enc_keys` — the joiner's PQ-seed hybrid key (one entry), and a
+    #        self_signature over join_claim_msg_v2, which signs the SHA-256 of that 1,600-byte key. A packet
+    #        without `enc_keys` is a 1.1.0 packet and verifies as before [transition]. UPGRADE ORDER: the INTAKE
+    #        validates Packet 1 strictly against this type, and an intake on 1.1.0 (core <= 0.23 / e300ed6e)
+    #        rejects a 1.2.0 packet ("enc_keys was unexpected"), so the INTAKE must run this version before any
+    #        joiner's tool (ops.join_request, the Reading Room) mints born-native packets.
+    "$version": "1.2.0",
     "$role": "type-definition",
     "name": "join_request",
     "label": "Join Request",
@@ -64,7 +145,9 @@ JOIN_REQUEST_LOCAL_TYPE: dict = {
         "Packet 1 — a prospective joiner's PRE-identity ask, deposited at a custodian's public intake "
         "before they hold any on-chain seat. Carries the joiner's sr25519 `address` + X25519 `enc_key` + "
         "self-declared `profile`, SELF-SIGNED by `address` (self_signature over join_claim_msg) so the "
-        "custodian's loop verifies keypair control without trusting the depositor. status "
+        "custodian's loop verifies keypair control without trusting the depositor. A born-native joiner (1.2.0) "
+        "also carries `enc_keys` (its PQ-seed hybrid key) and signs join_claim_msg_v2, which binds that key's "
+        "SHA-256. status "
         "pending→in_progress→accepted/rejected (pending forced at deposit). Cross-deployment interchange "
         "shape (YIP candidate); resolves standalone so the keyless intake can validate it."
     ),
@@ -85,6 +168,12 @@ JOIN_REQUEST_LOCAL_TYPE: dict = {
             "enc_key": {"type": "string",
                         "description": "The joiner's X25519 public (hex) — the seal target for the bootstrap "
                                        "content key in the join_response keyring."},
+            "enc_keys": {"type": "array",
+                         "description": "1.2.0: exactly ONE entry {scheme: x25519+ml-kem-1024, key: X25519 (32) || "
+                                        "ML-KEM-1024 (1,568) hex, derivation: hkdf-sha256(pq-seed)/mnem-pq-enc-"
+                                        "hybrid/v1} — the joiner's PQ-seed hybrid key, whose X25519 half is "
+                                        "enc_key. Its SHA-256, scheme and label are in the signed claim "
+                                        "(join_claim_msg_v2). Absent on a 1.1.0 packet."},
             "profile": {"type": "object",
                         "description": "Self-declared who-is-behind-the-keys (full_name/email/role/org/…); "
                                        "self-asserted, never chain-verified."},
@@ -94,7 +183,9 @@ JOIN_REQUEST_LOCAL_TYPE: dict = {
                                             "assignment at seat, or gives a personal default when absent)."},
             "self_signature": {"type": "string",
                                "description": "Hex sr25519 signature by `address` over join_claim_msg("
-                                              "deployment, address, enc_key, created_at). The loop verifies "
+                                              "deployment, address, enc_key, created_at), or, when the packet "
+                                              "carries enc_keys, over join_claim_msg_v2 (which adds the hybrid "
+                                              "key's scheme, label and SHA-256). The loop verifies "
                                               "it before acting — proves possession, resists tampering on "
                                               "the public store."},
             "principal_signature": {"type": "string",
@@ -190,6 +281,7 @@ JOIN_RESPONSE_LOCAL_TYPE: dict = {
 def build_join_request(deployment: str, address: str, enc_key: str, *, created_at: str,
                        self_signature: str = "", principal_signature: str = "",
                        profile: Optional[dict] = None, project_uuid: Optional[str] = None,
+                       enc_keys: Optional[list] = None,
                        status: str = "pending", name: Optional[str] = None,
                        label: Optional[str] = None, description: Optional[str] = None,
                        uuid: Optional[str] = None) -> dict:
@@ -200,7 +292,11 @@ def build_join_request(deployment: str, address: str, enc_key: str, *, created_a
     `project_uuid` is an OPTIONAL, ADVISORY hint (like `profile`, it is NOT in the signed `join_claim_msg`):
     the project the joiner would like to join. The custodian decides the actual assignment at the
     human-gated seat (join-accept → `ops/app.py join`); when absent, the joiner gets their personal default
-    project. It never gates admission — a wrong/stale uuid just means the custodian picks the assignment."""
+    project. It never gates admission — a wrong/stale uuid just means the custodian picks the assignment.
+
+    `enc_keys` (join_request 1.2.0, a born-native joiner): the ONE PQ-seed hybrid entry
+    (`pq_seed.pq_seed_enc_key_entry`), whose X25519 half must be `enc_key`. Checked here as the verifier checks it,
+    so a builder never emits a packet its own verifier refuses. Without it the packet is a 1.1.0 one."""
     if status not in JOIN_REQUEST_STATUSES:
         raise ValueError(f"status={status!r} not in {JOIN_REQUEST_STATUSES}")
     for field, value in (("deployment", deployment), ("address", address), ("enc_key", enc_key)):
@@ -227,6 +323,9 @@ def build_join_request(deployment: str, address: str, enc_key: str, *, created_a
         yobj["profile"] = {aliases.get(k, k): v for k, v in profile.items() if v is not None}
     if project_uuid:
         yobj["project_uuid"] = project_uuid
+    if enc_keys is not None:
+        yobj["enc_keys"] = [dict(e) if isinstance(e, dict) else e for e in enc_keys]
+        _packet_entry(yobj)          # raises JoinPacketError on a malformed entry
     return yobj
 
 
@@ -239,27 +338,56 @@ def sign_join_request(yobj: dict, sign: Callable[[bytes], str]) -> dict:
       • `principal_signature` — over principal._claim_msg(address): the SAME attestation seed-principal
                                 signs, so the custodian can BUILD + FILE the joiner's principal at seat
                                 time (`principal_from_join_request`) — the two-step onboarding path, no
-                                separate seed-and-hand-back round-trip."""
-    yobj["self_signature"] = sign(
-        join_claim_msg(yobj["deployment"], yobj["address"], yobj["enc_key"], yobj["created_at"]))
+                                separate seed-and-hand-back round-trip.
+
+    A packet carrying `enc_keys` is signed over `join_claim_msg_v2` (it binds the hybrid key's hash); one without
+    is signed over `join_claim_msg`, as in 1.1.0."""
+    yobj["self_signature"] = sign(_claim_for(yobj, _packet_entry(yobj)))
     yobj["principal_signature"] = sign(_principal_claim_msg(yobj["address"]))
     return yobj
 
 
-def verify_join_request(yobj: dict, *, verify: Callable[[str, bytes, str], bool]) -> bool:
-    """True iff BOTH self-signatures check out under the packet's own `address`: `self_signature` over
-    join_claim_msg (keypair control + packet tamper-evidence) AND `principal_signature` over
-    principal._claim_msg(address) (the attestation the custodian files the joiner's principal from). The
-    custodian loop calls this BEFORE acting on any deposited packet — a packet missing EITHER signature is
-    rejected at the door, so there is no seat-without-a-verifiable-principal state. `verify` is
-    scheme-agnostic (sr25519 in prod, ed25519 in tests), like principal.py."""
+def check_join_request(yobj: dict, *, verify: Callable[[str, bytes, str], bool]) -> Optional[dict]:
+    """Verify a Packet 1 or raise `JoinPacketError` with a plain reason. Returns the VERIFIED hybrid entry
+    (`{scheme, key, derivation}`, rebuilt from the signed values only) for a 1.2.0 packet, or None for a 1.1.0
+    packet [transition] that verified as before.
+
+    Both signatures must check out under the packet's own `address`: `self_signature` over the packet's claim
+    (keypair control + tamper-evidence) and `principal_signature` over principal._claim_msg(address). The claim is
+    `join_claim_msg_v2` when the packet carries `enc_keys` (so a swapped ML-KEM half, a stripped or an added entry
+    all break `self_signature`), else `join_claim_msg` (1.1.0). A packet that carries `enc_keys` is held to 1.2.0:
+    a malformed entry or a signature that does not cover its hash is refused, never read as 1.1.0."""
     self_sig = yobj.get("self_signature")
     principal_sig = yobj.get("principal_signature")
     if not self_sig or not principal_sig:
-        return False
+        raise JoinPacketError("the join request is not signed (self_signature and principal_signature are required)")
+    for field in ("deployment", "address", "enc_key", "created_at"):
+        if not isinstance(yobj.get(field), str) or not yobj.get(field):
+            raise JoinPacketError(f"the join request has no {field}")
+    entry = _packet_entry(yobj)
     addr = yobj["address"]
-    join_msg = join_claim_msg(yobj["deployment"], addr, yobj["enc_key"], yobj["created_at"])
-    return verify(addr, join_msg, self_sig) and verify(addr, _principal_claim_msg(addr), principal_sig)
+    if not verify(addr, _claim_for(yobj, entry), self_sig):
+        if entry is not None:
+            raise JoinPacketError("the join request's signature does not cover its hybrid key (the key was changed "
+                                  "after signing, or the packet was not signed as a 1.2.0 packet); refused")
+        raise JoinPacketError("the join request's self_signature does not verify under its address; refused")
+    if not verify(addr, _principal_claim_msg(addr), principal_sig):
+        raise JoinPacketError("the join request's principal_signature does not verify under its address; refused")
+    return entry
+
+
+def verify_join_request(yobj: dict, *, verify: Callable[[str, bytes, str], bool]) -> bool:
+    """True iff `check_join_request` accepts the packet: BOTH self-signatures check out under the packet's own
+    `address` (`self_signature` over the packet's claim, which for a 1.2.0 packet binds the hybrid key's hash, AND
+    `principal_signature` over principal._claim_msg(address)). The custodian loop calls this BEFORE acting on any
+    deposited packet — a packet missing EITHER signature is rejected at the door, so there is no
+    seat-without-a-verifiable-principal state. `verify` is scheme-agnostic (sr25519 in prod, ed25519 in tests),
+    like principal.py. For the reason a packet is refused, call `check_join_request`."""
+    try:
+        check_join_request(yobj, verify=verify)
+    except JoinPacketError:
+        return False
+    return True
 
 
 def principal_from_join_request(yobj: dict, *, verify: Callable[[str, bytes, str], bool],
@@ -279,17 +407,29 @@ def principal_from_join_request(yobj: dict, *, verify: Callable[[str, bytes, str
     an attacker could swap `enc_key` on a public/relayed Packet 1 (leaving the victim's still-valid
     `principal_signature`) and have the custodian file the victim's `principal_id` with an attacker key —
     then `keydelivery` would seal every future book key to the attacker. So we require self_signature too;
-    this is self-contained defense (callers need not pre-run `verify_join_request`)."""
+    this is self-contained defense (callers need not pre-run `verify_join_request`).
+
+    A 1.2.0 packet's principal carries `enc_keys[]`: the ONE hybrid entry, rebuilt from the VERIFIED values
+    (`check_join_request`'s return: scheme, key, label, all bound by the signature) with `added_at` = the signed
+    `created_at`; nothing else of the packet's entry is copied. A 1.1.0 packet [transition] gives the principal it
+    gave before (no `enc_keys`)."""
     addr = yobj.get("address")
     required = ("deployment", "address", "enc_key", "created_at", "self_signature", "principal_signature")
     if not all(yobj.get(k) for k in required):
         return None
-    if not verify_join_request(yobj, verify=verify):     # binds enc_key (self_sig) AND the proof (principal_sig)
+    try:
+        # binds enc_key and, for 1.2.0, the hybrid key's hash (self_sig) AND the proof (principal_sig)
+        entry = check_join_request(yobj, verify=verify)
+    except JoinPacketError:
         return None
     sig = yobj["principal_signature"]
+    enc_keys = None
+    if entry is not None:
+        enc_keys = [{"scheme": entry["scheme"], "key": entry["key"], "derivation": entry["derivation"],
+                     "added_at": yobj["created_at"]}]
     principal = build_principal(addr, "person", {addr: (sig, "control")}, algo="sr25519",
                                 display_name=display_name, enc_key=yobj.get("enc_key"),
-                                profile=yobj.get("profile"))
+                                enc_keys=enc_keys, profile=yobj.get("profile"))
     return principal if verify_principal(principal, verify=verify) else None
 
 

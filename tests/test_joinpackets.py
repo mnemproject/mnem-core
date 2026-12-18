@@ -343,3 +343,209 @@ def test_build_whoami_refuses_a_non_string_relay_field():
     assert build_whoami("5Op", **common)["deployment"].get("relay_url") is None
     assert build_whoami("5Op", relay_url="https://r", relay_token="t",
                         **common)["deployment"]["relay_token"] == "t"
+
+
+# ---- join_request 1.2.0: the PQ-seed hybrid key in Packet 1 (post-quantum build plan N1b) ------------------------
+#
+# Every PQ seed below is os.urandom (throwaway) or the public counting seed of the frozen vector. No real key.
+
+import hashlib  # noqa: E402
+import importlib.util  # noqa: E402
+import os  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from mnem_core import joinpackets, keywrap, pq_seed  # noqa: E402
+from mnem_core.joinpackets import (JoinPacketError, check_join_request, hybrid_key_sha256,  # noqa: E402
+                                   join_claim_msg_v2)
+
+CONTRACTS = Path(__file__).resolve().parent.parent / "contracts"
+JOIN_VECTOR = json.loads((CONTRACTS / "join-request-1.2.0.json").read_text())
+
+
+def _pq_entry(sk, seed=None):
+    seed = seed or os.urandom(32)
+    ident = pq_seed.derive_pq_identity(seed)
+    entry = pq_seed.pq_seed_enc_key_entry(seed, account_public=sk.public_key().public_bytes_raw(),
+                                          enc_key_hex=ident.x25519_public.hex())
+    return ident.x25519_public.hex(), entry
+
+
+def _signed_p1_v2(deployment=DEP, created="2026-12-17T10:00:00Z", profile=None):
+    addr, sk = _key()
+    enc, entry = _pq_entry(sk)
+    p1 = build_join_request(deployment, addr, enc, created_at=created, profile=profile, enc_keys=[entry])
+    sign_join_request(p1, lambda m: sk.sign(m).hex())
+    return p1, addr, sk, entry
+
+
+def _swap_mlkem(p1):
+    """The relay attack: keep the signed X25519 half (= enc_key) and swap the 1,568-byte ML-KEM half for another."""
+    other = pq_seed.derive_pq_identity(os.urandom(32)).mlkem_public.hex()
+    entry = dict(p1["enc_keys"][0])
+    entry["key"] = entry["key"][:64] + other
+    return {**p1, "enc_keys": [entry]}
+
+
+def test_join_request_type_is_1_2_0():
+    assert joinpackets.JOIN_REQUEST_LOCAL_TYPE["$version"] == "1.2.0"
+    assert "enc_keys" in joinpackets.JOIN_REQUEST_LOCAL_TYPE["schema"]["properties"]
+    assert "enc_keys" not in joinpackets.JOIN_REQUEST_LOCAL_TYPE["schema"]["required"]   # 1.1.0 packets stay valid
+
+
+def test_hybrid_labels_are_the_frozen_originals():
+    assert joinpackets.JOIN_HYBRID_SCHEME == keywrap.ENC_KEY_SCHEME_HYBRID
+    assert joinpackets.JOIN_HYBRID_DERIVATION == pq_seed.ENC_DERIVATION_PQ_SEED
+    assert joinpackets.JOIN_HYBRID_KEY_LEN == keywrap.PUB_V2_LEN
+
+
+def test_packet1_v2_validates_standalone_and_verifies():
+    p1, _, _, entry = _signed_p1_v2(profile={"full_name": "PQ Joiner"})
+    validate_yobj(p1, strict=True, require_schema=True, load=standalone_resolver())
+    assert verify_join_request(p1, verify=_verify)
+    assert check_join_request(p1, verify=_verify) == {k: entry[k] for k in ("scheme", "key", "derivation")}
+
+
+def test_packet1_v2_claim_binds_the_hybrid_key_hash():
+    p1, addr, sk, entry = _signed_p1_v2()
+    msg = join_claim_msg_v2(p1["deployment"], addr, p1["enc_key"], p1["created_at"], scheme=entry["scheme"],
+                            derivation=entry["derivation"], hybrid_key_sha256=hybrid_key_sha256(entry["key"]))
+    assert hashlib.sha256(bytes.fromhex(entry["key"])).hexdigest().encode() in msg
+    assert _verify(addr, msg, p1["self_signature"])
+    # the 1.1.0 claim over the same facts is NOT what a 1.2.0 packet signs
+    assert not _verify(addr, join_claim_msg(p1["deployment"], addr, p1["enc_key"], p1["created_at"]),
+                       p1["self_signature"])
+
+
+def test_packet1_with_swapped_mlkem_half_fails_verification():
+    """RED on 0.23 code: verify_join_request signed and checked only the 32-byte enc_key, so a relay could swap
+    the unsigned ML-KEM half and the packet still verified."""
+    p1, _, _, _ = _signed_p1_v2()
+    swapped = _swap_mlkem(p1)
+    assert swapped["enc_keys"][0]["key"][:64] == p1["enc_key"]          # the X25519 half still matches enc_key
+    assert not verify_join_request(swapped, verify=_verify)
+    with pytest.raises(JoinPacketError) as e:
+        check_join_request(swapped, verify=_verify)
+    msg = str(e.value)
+    assert "hybrid key" in msg and swapped["enc_keys"][0]["key"][64:128] not in msg   # plain; no key in the message
+    assert principal_from_join_request(swapped, verify=_verify) is None
+
+
+def test_packet1_v2_stripped_or_added_entry_fails():
+    p1, _, _, entry = _signed_p1_v2()
+    stripped = {k: v for k, v in p1.items() if k != "enc_keys"}       # read as 1.1.0: the v2 signature fails it
+    assert not verify_join_request(stripped, verify=_verify)
+    old, addr, sk = _signed_p1(enc=p1["enc_key"])                     # a 1.1.0 packet, then an entry added
+    assert verify_join_request(old, verify=_verify)
+    assert not verify_join_request({**old, "enc_keys": [entry]}, verify=_verify)
+
+
+def test_packet1_1_1_0_still_verifies():
+    """[transition] a packet without enc_keys verifies exactly as before, and gives the same principal."""
+    p1, addr, _ = _signed_p1()
+    assert "enc_keys" not in p1
+    assert check_join_request(p1, verify=_verify) is None
+    principal = principal_from_join_request(p1, verify=_verify)
+    assert principal is not None and "enc_keys" not in principal and principal["enc_key"] == p1["enc_key"]
+    vec = JOIN_VECTOR["packet_1_1_0"]
+    assert verify_join_request(vec, verify=_verify) and check_join_request(vec, verify=_verify) is None
+
+
+@pytest.mark.parametrize("mutate,reason", [
+    (lambda e: [e, dict(e)], "exactly one"),
+    (lambda e: [], "exactly one"),
+    (lambda e: [{**e, "derivation": keywrap.ENC_DERIVATION_MLKEM}], "PQ-seed"),
+    (lambda e: [{**e, "scheme": "x25519"}], "PQ-seed"),
+    (lambda e: [{**e, "key": e["key"][:-2]}], "1600 bytes"),
+    (lambda e: [{**e, "key": "zz" * 1600}], "1600 bytes"),
+    (lambda e: [{**e, "key": "00" * 32 + e["key"][64:]}], "X25519 half"),
+    (lambda e: [{**e, "note": "x"}], "may not carry"),
+    (lambda e: "not-a-list", "exactly one"),
+])
+def test_packet1_malformed_entry_is_refused(mutate, reason):
+    p1, _, _, entry = _signed_p1_v2()
+    bad = {**p1, "enc_keys": mutate(entry)}
+    with pytest.raises(JoinPacketError, match=reason):
+        check_join_request(bad, verify=_verify)
+    assert not verify_join_request(bad, verify=_verify)
+    assert principal_from_join_request(bad, verify=_verify) is None
+
+
+def test_build_join_request_refuses_an_entry_for_another_enc_key():
+    addr, sk = _key()
+    _, entry = _pq_entry(sk)
+    with pytest.raises(JoinPacketError):
+        build_join_request(DEP, addr, "cc" * 32, created_at="2026-12-17T10:00:00Z", enc_keys=[entry])
+
+
+def test_principal_from_join_request_carries_the_verified_pq_entry():
+    """RED on 0.23 code: the principal carried enc_key only, no enc_keys[]."""
+    p1, addr, _, entry = _signed_p1_v2()
+    # an unsigned `added_at` on the packet's entry is ignored: the principal takes the SIGNED created_at
+    p1["enc_keys"][0]["added_at"] = "1999-01-01T00:00:00Z"
+    principal = principal_from_join_request(p1, verify=_verify)
+    assert principal is not None and verify_principal(principal, verify=_verify)
+    assert principal["enc_key"] == p1["enc_key"] == entry["key"][:64]
+    assert principal["enc_keys"] == [{"scheme": keywrap.ENC_KEY_SCHEME_HYBRID, "key": entry["key"], "derivation": pq_seed.ENC_DERIVATION_PQ_SEED,
+                                      "added_at": p1["created_at"]}]
+
+
+def test_principal_entry_is_built_from_verified_values_only():
+    """The entry in the principal is rebuilt from the verified scheme/key/label, never copied from the packet: an
+    upper-case spelling of the same key (equal bytes, so the signature holds) lands normalised, and nothing else of
+    the packet's entry rides along."""
+    p1, _, _, entry = _signed_p1_v2()
+    p1["enc_keys"][0]["key"] = entry["key"].upper()
+    principal = principal_from_join_request(p1, verify=_verify)
+    assert principal is not None
+    assert principal["enc_keys"][0]["key"] == entry["key"]          # lower-case, as verified
+    assert set(principal["enc_keys"][0]) == {"scheme", "key", "derivation", "added_at"}
+
+
+def test_principal_with_pq_entry_is_what_delivery_seals_v2_to():
+    """The principal built from a 1.2.0 packet qualifies for v2 delivery (keydelivery's PQ-seed tier)."""
+    from mnem_core.keydelivery import deliverable_hybrid_key
+    p1, addr, _, entry = _signed_p1_v2()
+    principal = principal_from_join_request(p1, verify=_verify)
+    assert deliverable_hybrid_key(principal, addr, verify=_verify) == bytes.fromhex(entry["key"])
+
+
+# ---- the frozen vector ---------------------------------------------------------------------------------------------
+
+def _join_vector_generator():
+    spec = importlib.util.spec_from_file_location("make_join_request_1_2_0", CONTRACTS / "make_join_request_1_2_0.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_join_vector_is_frozen():
+    """Regenerating the vector gives the file byte for byte (as data): a change to the claim, the entry, the packet
+    shape or the principal's entry is a contract change (CONTRIBUTING.md)."""
+    assert _join_vector_generator().build() == JOIN_VECTOR
+
+
+def test_join_vector_contents():
+    v = JOIN_VECTOR
+    assert v["ytype_version"] == "1.2.0"
+    p2 = v["packet_1_2_0"]
+    assert verify_join_request(p2, verify=_verify)
+    entry = p2["enc_keys"][0]
+    assert entry["derivation"] == "hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1"
+    assert v["hybrid_key_sha256"] == hashlib.sha256(bytes.fromhex(entry["key"])).hexdigest()
+    assert v["claim_v2_utf8"].startswith("mnem-join/v2:vector-archive:")
+    assert v["claim_v2_utf8"].endswith(":x25519+ml-kem-1024:hkdf-sha256(pq-seed)/mnem-pq-enc-hybrid/v1:"
+                                       + v["hybrid_key_sha256"])
+    assert v["claim_v1_utf8"].startswith("mnem-join:vector-archive:")
+    # the vector's PQ seed is the public counting seed of pq-seed-identity-v1.json, whose X25519 key enc_key is
+    assert p2["enc_key"] == pq_seed.derive_pq_identity(bytes.fromhex(v["pq_seed_mini_secret_hex"])).x25519_public.hex()
+    assert v["principal_enc_key"] == p2["enc_key"]
+    assert v["principal_enc_keys"][0]["key"] == entry["key"]
+    assert not verify_join_request(_swap_mlkem(p2), verify=_verify)
+
+
+def test_join_vector_generator_refuses_to_overwrite():
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, str(CONTRACTS / "make_join_request_1_2_0.py")], capture_output=True,
+                         text=True)
+    assert out.returncode != 0 and "frozen" in out.stderr
