@@ -23,6 +23,14 @@ The answer being sealed is a DELIVERY detail (so the operator can read it), not 
 is a public governance-adjacent note, never secrets (see mnem-correspondence Boundaries). The seal is
 domain-separated by the request uuid (`_ctx`), so a response leaf for request A can't be unwrapped as
 request B (the AEAD check fails).
+
+POST-QUANTUM (build plan N3a). Every lane's `deliver_*` seals to the recipient's VERIFIED principal by the tier and
+fail-closed rule of `keydelivery.seal_to_recipient`: v2 hybrid (X25519 + ML-KEM-1024, `keywrap.seal_key_to_v2`) to
+its PQ-seed key; a recipient carrying a PQ-seed entry is NEVER sealed v1 (`CorrespondenceDeliveryError`, defer);
+v2 to an old-label key [transition]; v1 only for a recipient that publishes no qualifying hybrid key. A v2 leaf
+records `scheme: "x25519+ml-kem-1024/v2"` in its envelope (each type doc 1.1.0); a v1 leaf carries no `scheme`,
+exactly as before, and every `open_*_leaf` opens by the recorded scheme, so a 1.0.0 leaf still opens. The reader's
+96-byte bundle from the PQ seed (`recipient_keys.bundle_from_pq_seed`) opens both.
 """
 from __future__ import annotations
 
@@ -30,8 +38,9 @@ import json
 from uuid import UUID, uuid5
 from typing import Any, Callable, Optional
 
-from .keydelivery import deliverable_enc_key
-from .keywrap import KeyUnwrapError, seal_key_to, unwrap_key_scheme
+from .keydelivery import KeyDeliveryError, deliverable_enc_key, seal_to_recipient
+from .keywrap import (KEY_LEN, PUB_V2_LEN, WRAP_SCHEME_V2, KeyUnwrapError, seal_key_to, seal_key_to_v2,
+                      unwrap_key_scheme)
 
 RESPONSE_YTYPE = "/ytypes/correspondence_response/"
 CORRESPONDENCE_FOLDER = "/correspondence"
@@ -39,8 +48,18 @@ CORRESPONDENCE_FOLDER = "/correspondence"
 # Book-local type docs (single construction + validation gate — yettagam-software-design's single-gate
 # doctrine; both envelopes were sealed dicts with no schema until this pass). uuid = request_uuid (already
 # a real UUID, and the leaf's own natural key — mirrors content.session reusing session_uuid directly).
+#
+# $version history (all four lane docs: correspondence_response, correspondence_relay, discovery_response,
+# deployment_record):
+#   1.0.0 -> 1.1.0  ONE optional property: `scheme` — the wrap scheme of `sealed` (`x25519+ml-kem-1024/v2` for a
+#                   hybrid seal, build plan N3a). Absent means `x25519/v1`, so a 1.0.0 leaf reads as before.
+#                   Additive; registration upgrades a book's older copy in place (`_ensure_type_leaf`).
+_SCHEME_PROPERTY = {"type": "string",
+                    "description": "Optional (1.1.0): the wrap scheme of `sealed`, e.g. `x25519+ml-kem-1024/v2` "
+                                   "(hybrid). Absent means `x25519/v1`. Readers open by the recorded scheme."}
+
 CORRESPONDENCE_RESPONSE_TYPE_DOC = {
-    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.0.0",
+    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.1.0",
     "$role": "type-definition", "name": "correspondence_response", "label": "Correspondence Response",
     "description": "Book-local: a custodian's answer to an operator's correspondence message, delivered "
                    "into the OPERATOR's own principal book. Minimal cleartext envelope (request_uuid + "
@@ -49,12 +68,12 @@ CORRESPONDENCE_RESPONSE_TYPE_DOC = {
     "kind": "concrete", "final": False, "singleton": False, "inherits_from": ["/ytypes/base/"],
     "schema": {"type": "object",
                "properties": {"request_uuid": {"type": "string"}, "responded_at": {"type": "string"},
-                              "sealed": {"type": "string"}},
+                              "sealed": {"type": "string"}, "scheme": _SCHEME_PROPERTY},
                "required": ["request_uuid", "responded_at", "sealed"]},
 }
 
 CORRESPONDENCE_RELAY_TYPE_DOC = {
-    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.0.0",
+    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.1.0",
     "$role": "type-definition", "name": "correspondence_relay", "label": "Correspondence Relay",
     "description": "Book-local: a request routed to a role-holding operator, delivered into the TARGET "
                    "operator's own principal book. Minimal cleartext envelope (request_uuid + relayed_at; "
@@ -64,26 +83,31 @@ CORRESPONDENCE_RELAY_TYPE_DOC = {
     "kind": "concrete", "final": False, "singleton": False, "inherits_from": ["/ytypes/base/"],
     "schema": {"type": "object",
                "properties": {"request_uuid": {"type": "string"}, "relayed_at": {"type": "string"},
-                              "sealed": {"type": "string"}},
+                              "sealed": {"type": "string"}, "scheme": _SCHEME_PROPERTY},
                "required": ["request_uuid", "relayed_at", "sealed"]},
 }
 
 
 def _ensure_type_leaf(book: Any, name: str, type_doc: dict, *, key: bytes, signer: Any) -> Optional[dict]:
-    """Register the book-local `name` type if absent. Returns the type-def leaf's `_pending` record
+    """Register-or-UPGRADE the book-local `name` type. Returns the type-def leaf's `_pending` record
     (`{path, kuri, change}`) when it FILED one this call, else None. The caller MUST append a returned
     record to `book._pending` so the type-definition leaf rides the same anchor's `documents`/`leaf_kuris`
-    — mirrors `physical.inventory._define_record_type`."""
-    from .book_local_types import define_local_type, local_type_path
-    from .cascade import normalize_path
-    from .navigate import NotInTree
+    — mirrors `physical.inventory._define_record_type`.
 
-    try:
-        book.resolve(local_type_path(name))
+    Version-aware via `local_type_state` (as `keygrants._ensure_type`): an absent copy is filed ("added"), an
+    OLDER same-major copy is superseded ("modified"), so a principal book registered at 1.0.0 learns the 1.1.0
+    `scheme` field before its first v2 leaf (strict validation would refuse it otherwise). A current, newer or
+    other-major copy is left alone. Was if-absent-only before N3a."""
+    from .book_local_types import (TYPE_ABSENT, TYPE_AHEAD, TYPE_CURRENT, TYPE_MAJOR_MISMATCH,
+                                   define_local_type, local_type_path, local_type_state)
+    from .cascade import normalize_path
+
+    state = local_type_state(book, type_doc, key=key)
+    if state in (TYPE_CURRENT, TYPE_AHEAD, TYPE_MAJOR_MISMATCH):
         return None
-    except NotInTree:
-        kuri = define_local_type(book, type_doc, key=key, signer=signer)
-        return {"path": normalize_path(local_type_path(name)), "kuri": kuri, "change": "added"}
+    kuri = define_local_type(book, type_doc, key=key, signer=signer)
+    return {"path": normalize_path(local_type_path(name)), "kuri": kuri,
+            "change": "added" if state == TYPE_ABSENT else "modified"}
 
 
 def _ensure_response_type(book: Any, *, key: bytes, signer: Any) -> Optional[dict]:
@@ -98,6 +122,42 @@ class CorrespondenceDeliveryError(Exception):
     """Delivery could not be safely automated (principal unverifiable, requester not a verified member, or no
     enc_key). The caller DEFERS to the human rather than sealing to an unverified/stranger key — the same
     defer contract as `keydelivery.KeyDeliveryError` / `capdelivery.CapabilityDeliveryError`."""
+
+
+def _seal_payload(canon: bytes, recipient_enc_pub: bytes, recipient_hybrid_pub: Optional[bytes],
+                  context: bytes) -> "tuple[str, Optional[str]]":
+    """(`sealed` hex, recorded scheme or None) — the one seal every lane's `build_*_leaf` uses. With
+    `recipient_hybrid_pub` (the recipient's 1600-byte hybrid key, whose X25519 half must be `recipient_enc_pub`) it
+    seals v2 and names `x25519+ml-kem-1024/v2`; without it, v1 and no scheme (the pre-N3a leaf, byte-compatible).
+    MECHANICAL: it does not choose the scheme. `deliver_*` chooses, by the recipient's verified principal
+    (`_deliver`)."""
+    enc_pub = bytes(recipient_enc_pub)
+    if recipient_hybrid_pub is None:
+        return seal_key_to(canon, enc_pub, context=context).hex(), None
+    hybrid = bytes(recipient_hybrid_pub)
+    if len(enc_pub) != KEY_LEN or len(hybrid) != PUB_V2_LEN or hybrid[:KEY_LEN] != enc_pub:
+        raise ValueError("recipient_hybrid_pub must be the recipient's 1600-byte hybrid key, whose X25519 half is "
+                         "recipient_enc_pub")
+    return seal_key_to_v2(canon, hybrid, context=context).hex(), WRAP_SCHEME_V2
+
+
+def _with_scheme(leaf: dict, scheme: Optional[str]) -> dict:
+    if scheme is not None:
+        leaf["scheme"] = scheme
+    return leaf
+
+
+def _deliver(build: Callable[[Optional[bytes]], dict], enc_key: str, principal_yobj: Optional[dict], *,
+             hybrid: bool, what: str) -> dict:
+    """Seal one lane's leaf to a VERIFIED principal (`enc_key` already passed `deliverable_enc_key`) by
+    `keydelivery.seal_to_recipient`: `build(hybrid_pub)` v2 / `build(None)` v1, under the tier and fail-closed rule.
+    A refusal (a PQ-seed recipient that cannot be sealed v2) is a `CorrespondenceDeliveryError`: the caller defers,
+    as for an unverified principal, and nothing is sealed v1."""
+    try:
+        return seal_to_recipient(enc_key, principal_yobj, seal_v1=lambda: build(None), seal_v2=build,
+                                 hybrid=hybrid, what=what)
+    except KeyDeliveryError as exc:
+        raise CorrespondenceDeliveryError(str(exc)) from exc
 
 
 def _ctx(request_uuid: str) -> bytes:
@@ -121,17 +181,18 @@ def response_path(request_uuid: str, created_at: str) -> str:
 
 
 def build_response_leaf(*, request_uuid: str, response: str, responded_at: str, status: str,
-                        recipient_enc_pub: bytes) -> dict:
+                        recipient_enc_pub: bytes, recipient_hybrid_pub: Optional[bytes] = None) -> dict:
     """The `correspondence_response` leaf — a PUBLIC (book-unsealed) leaf whose `sealed` field carries the
     answer text AND the `status` (the outcome), sealed to `recipient_enc_pub` with `_ctx(request_uuid)` as
     AAD. Safe to serve openly: the folder tree is cleartext and the payload is per-recipient sealed, so only
     the holder of the matching enc-private recovers it — the keydelivery/keygrants shape (cleartext yObj,
     payload sealed). `status` is SEALED (it reveals the request outcome); `request_uuid`/`responded_at` ride
-    cleartext for keyless indexing/poll (`request_uuid` is path-inherent anyway)."""
+    cleartext for keyless indexing/poll (`request_uuid` is path-inherent anyway). With `recipient_hybrid_pub`
+    the seal is v2 and the leaf records `scheme` (`_seal_payload`)."""
     payload = json.dumps({"response": response, "status": status},
                          sort_keys=True, separators=(",", ":")).encode("utf-8")
-    sealed = seal_key_to(payload, recipient_enc_pub, context=_ctx(request_uuid))
-    return {
+    sealed, scheme = _seal_payload(payload, recipient_enc_pub, recipient_hybrid_pub, _ctx(request_uuid))
+    return _with_scheme({
         "ytype": RESPONSE_YTYPE, "ytype_label": "Correspondence Response",
         "name": f"correspondence-response-{request_uuid[:8]}",
         "label": f"response to {request_uuid[:8]}…",
@@ -139,8 +200,8 @@ def build_response_leaf(*, request_uuid: str, response: str, responded_at: str, 
         "uuid": request_uuid, "graph": [],
         "request_uuid": request_uuid,
         "responded_at": responded_at,
-        "sealed": sealed.hex(),
-    }
+        "sealed": sealed,
+    }, scheme)
 
 
 def open_response_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
@@ -168,19 +229,26 @@ def open_response_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
 
 def deliver_response(request_uuid: str, response: str, responded_at: str, status: str,
                      principal_yobj: Optional[dict], requester_address: str, *,
-                     verify: Callable[[str, bytes, str], bool]) -> dict:
+                     verify: Callable[[str, bytes, str], bool], hybrid: bool = True) -> dict:
     """Seal `response` for `request_uuid` to the requester's VERIFIED enc_key and return the cleartext
     `correspondence_response` leaf (to file into the OPERATOR's principal book at `response_path`). Raises
     `CorrespondenceDeliveryError` if the verification gate fails — the caller then DEFERS to the human instead
     of sealing to an unverified key. Mirrors `keydelivery.deliver_key` / `capdelivery.deliver_capability`.
-    NEVER logs or returns the answer except sealed inside the leaf."""
+    NEVER logs or returns the answer except sealed inside the leaf.
+
+    Sealed v2 to the principal's PQ-seed hybrid key, and NEVER v1 to a principal carrying a PQ-seed entry
+    (`CorrespondenceDeliveryError`, defer); v2 to an old-label key [transition]; v1 when it publishes none
+    (`_deliver`). `hybrid=False` forces v1 for principals without a PQ-seed entry only."""
     enc_key = deliverable_enc_key(principal_yobj, requester_address, verify=verify)
     if enc_key is None:
         raise CorrespondenceDeliveryError(
             f"cannot auto-deliver the response to request {request_uuid} to {requester_address}: principal "
             f"does not verify, requester is not a verified member, or no enc_key on file — defer to the human")
-    return build_response_leaf(request_uuid=request_uuid, response=response, responded_at=responded_at,
-                               status=status, recipient_enc_pub=bytes.fromhex(enc_key))
+    return _deliver(lambda hybrid_pub: build_response_leaf(
+        request_uuid=request_uuid, response=response, responded_at=responded_at, status=status,
+        recipient_enc_pub=bytes.fromhex(enc_key), recipient_hybrid_pub=hybrid_pub),
+        enc_key, principal_yobj, hybrid=hybrid,
+        what=f"the response to request {request_uuid} to {requester_address}")
 
 
 def validate_response_leaf(book: Any, leaf: dict, *, key: bytes, signer: Any) -> Optional[dict]:
@@ -244,17 +312,17 @@ def relay_payload(request_yobj: dict) -> dict:
 
 
 def build_relay_leaf(*, request_uuid: str, relayed_at: str, origin_book: str, requester: str,
-                     payload: dict, recipient_enc_pub: bytes) -> dict:
+                     payload: dict, recipient_enc_pub: bytes, recipient_hybrid_pub: Optional[bytes] = None) -> dict:
     """The `correspondence_relay` leaf — a PUBLIC (book-unsealed) leaf whose `sealed` field carries the
     canonical-JSON `relay_payload` PLUS the `origin_book` (where to answer) + `requester`, sealed to the
     TARGET operator's enc_key with `_relay_ctx(request_uuid)` as AAD. `origin_book` (the custodian's request
     book) + `requester` (the original filer) are SEALED — a public leaf must not expose them; the target
     unwraps to learn where to answer. Only `request_uuid`/`relayed_at` ride cleartext (keyless index/poll;
-    `request_uuid` is path-inherent)."""
+    `request_uuid` is path-inherent). With `recipient_hybrid_pub` the seal is v2 and the leaf records `scheme`."""
     sealed_payload = {**payload, "origin_book": origin_book, "requester": requester}
     canon = json.dumps(sealed_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    sealed = seal_key_to(canon, recipient_enc_pub, context=_relay_ctx(request_uuid))
-    return {
+    sealed, scheme = _seal_payload(canon, recipient_enc_pub, recipient_hybrid_pub, _relay_ctx(request_uuid))
+    return _with_scheme({
         "ytype": RELAY_YTYPE, "ytype_label": "Correspondence Relay",
         "name": f"correspondence-relay-{request_uuid[:8]}",
         "label": f"relay of {request_uuid[:8]}…",
@@ -262,8 +330,8 @@ def build_relay_leaf(*, request_uuid: str, relayed_at: str, origin_book: str, re
         "uuid": request_uuid, "graph": [],
         "request_uuid": request_uuid,
         "relayed_at": relayed_at,
-        "sealed": sealed.hex(),
-    }
+        "sealed": sealed,
+    }, scheme)
 
 
 def open_relay_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
@@ -282,21 +350,24 @@ def open_relay_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
 
 def deliver_relay(request_yobj: dict, *, origin_book: str, relayed_at: str,
                   principal_yobj: Optional[dict], target_address: str,
-                  verify: Callable[[str, bytes, str], bool]) -> dict:
+                  verify: Callable[[str, bytes, str], bool], hybrid: bool = True) -> dict:
     """Seal the request for relay to the TARGET operator's VERIFIED enc_key and return the cleartext
     `correspondence_relay` leaf (to file into the TARGET's principal book at `relay_path`). Raises
     `CorrespondenceDeliveryError` if the verification gate fails — the caller then DEFERS to the human
-    (fulfil locally) instead of sealing to an unverified key. Same gate + defer contract as
-    `deliver_response`."""
+    (fulfil locally) instead of sealing to an unverified key. Same gate + defer contract, and the same
+    scheme choice and fail-closed rule, as `deliver_response`."""
     enc_key = deliverable_enc_key(principal_yobj, target_address, verify=verify)
     if enc_key is None:
         raise CorrespondenceDeliveryError(
             f"cannot relay request {request_yobj.get('uuid')} to {target_address}: principal does not "
             f"verify, target is not a verified member, or no enc_key on file — defer to the human")
-    return build_relay_leaf(request_uuid=request_yobj["uuid"], relayed_at=relayed_at,
-                            origin_book=origin_book, requester=request_yobj.get("requester", ""),
-                            payload=relay_payload(request_yobj),
-                            recipient_enc_pub=bytes.fromhex(enc_key))
+    payload = relay_payload(request_yobj)
+    return _deliver(lambda hybrid_pub: build_relay_leaf(
+        request_uuid=request_yobj["uuid"], relayed_at=relayed_at, origin_book=origin_book,
+        requester=request_yobj.get("requester", ""), payload=payload,
+        recipient_enc_pub=bytes.fromhex(enc_key), recipient_hybrid_pub=hybrid_pub),
+        enc_key, principal_yobj, hybrid=hybrid,
+        what=f"the relay of request {request_yobj.get('uuid')} to {target_address}")
 
 
 def validate_relay_leaf(book: Any, leaf: dict, *, key: bytes, signer: Any) -> Optional[dict]:
@@ -361,7 +432,7 @@ _DOMAIN_ENTRY_REQUIRED = ("apex",)
 _DOMAIN_ENTRY_OPTIONAL = ()
 
 DISCOVERY_RESPONSE_TYPE_DOC = {
-    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.0.0",
+    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.1.0",
     "$role": "type-definition", "name": "discovery_response", "label": "Discovery Response",
     "description": "Book-local: the custodian's CURATED answer to an operator's `discover` ask — the "
                    "hand-picked project or book coordinates — delivered into the OPERATOR's own principal "
@@ -371,7 +442,8 @@ DISCOVERY_RESPONSE_TYPE_DOC = {
     "kind": "concrete", "final": False, "singleton": False, "inherits_from": ["/ytypes/base/"],
     "schema": {"type": "object",
                "properties": {"request_uuid": {"type": "string"}, "shared_at": {"type": "string"},
-                              "scope": {"type": "string"}, "sealed": {"type": "string"}},
+                              "scope": {"type": "string"}, "sealed": {"type": "string"},
+                              "scheme": _SCHEME_PROPERTY},
                "required": ["request_uuid", "shared_at", "scope", "sealed"]},
 }
 
@@ -598,7 +670,8 @@ def discovery_share(*, request_uuid: str, requester: str, created_at: str, scope
 
 
 def build_discovery_leaf(*, request_uuid: str, scope: str, shared: Any, shared_at: str,
-                         recipient_enc_pub: bytes, project_uuid: Optional[str] = None) -> dict:
+                         recipient_enc_pub: bytes, project_uuid: Optional[str] = None,
+                         recipient_hybrid_pub: Optional[bytes] = None) -> dict:
     """The `discovery_response` leaf — a PUBLIC (book-unsealed) leaf whose `sealed` field carries
     `{"scope", "shared"[, "project_uuid"]}` sealed to `recipient_enc_pub` with `_discovery_ctx(request_uuid)`
     as AAD. Same envelope discipline as `build_response_leaf`; the payload is coordinates, not prose.
@@ -624,14 +697,16 @@ def build_discovery_leaf(*, request_uuid: str, scope: str, shared: Any, shared_a
     **THE CIPHERTEXT LENGTH IS BUCKETED.** `seal_key_to` preserves length, so the raw payload's size would
     publish the ENTRY COUNT to anyone who can fetch this public leaf — and the count is part of the answer,
     not metadata about the question. The canonical JSON is padded to a multiple of `_SHARE_PAD_BUCKET`
-    (1 KiB, ~a dozen entries) before sealing, so realistic curations all seal to one length."""
+    (1 KiB, ~a dozen entries) before sealing, so realistic curations all seal to one length. The v2 seal
+    (`recipient_hybrid_pub`, recorded as `scheme`) is length-preserving plus a constant, so the bucket holds."""
     entries = validate_shared(scope, shared, project_uuid)
     payload: dict = {"scope": scope, "shared": entries}
     if scope == "books":
         payload["project_uuid"] = project_uuid
     canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    sealed = seal_key_to(_pad_share(canon), recipient_enc_pub, context=_discovery_ctx(request_uuid))
-    return {
+    sealed, scheme = _seal_payload(_pad_share(canon), recipient_enc_pub, recipient_hybrid_pub,
+                                   _discovery_ctx(request_uuid))
+    return _with_scheme({
         "ytype": DISCOVERY_RESPONSE_YTYPE, "ytype_label": "Discovery Response",
         "name": f"discovery-response-{request_uuid[:8]}",
         "label": f"shared coords for {request_uuid[:8]}…",
@@ -640,8 +715,8 @@ def build_discovery_leaf(*, request_uuid: str, scope: str, shared: Any, shared_a
         "request_uuid": request_uuid,
         "shared_at": shared_at,
         "scope": scope,
-        "sealed": sealed.hex(),
-    }
+        "sealed": sealed,
+    }, scheme)
 
 
 def open_discovery_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
@@ -679,23 +754,27 @@ def open_discovery_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
 
 
 def deliver_discovery(share: dict, principal_yobj: Optional[dict], requester_address: str, *,
-                      verify: Callable[[str, bytes, str], bool]) -> dict:
+                      verify: Callable[[str, bytes, str], bool], hybrid: bool = True) -> dict:
     """Seal a curated `share` (a `discovery_share` record) to the operator's VERIFIED enc_key and return the
     cleartext `discovery_response` leaf (to file into THEIR principal book at `discovery_path`). Raises
     `CorrespondenceDeliveryError` if the verification gate fails — the caller then DEFERS to the human
     rather than sealing curated coordinates to an unverified key, which for this lane is the whole risk:
     the payload IS the disclosure, so a wrong recipient is a disclosure to a stranger, not a lost message.
-    Same gate + defer contract as `deliver_response` / `deliver_relay`."""
+    Same gate + defer contract, and the same scheme choice and fail-closed rule, as `deliver_response`."""
     enc_key = deliverable_enc_key(principal_yobj, requester_address, verify=verify)
     if enc_key is None:
         raise CorrespondenceDeliveryError(
             f"cannot deliver the curated discovery share for request {share.get('request_uuid')} to "
             f"{requester_address}: principal does not verify, the recipient is not a verified member, or "
             f"no enc_key is on file — defer to the human rather than sealing coords to an unverified key")
-    return build_discovery_leaf(request_uuid=share["request_uuid"], scope=share["scope"],
-                                shared=share["shared"], shared_at=share["shared_at"],
-                                project_uuid=share.get("project_uuid"),
-                                recipient_enc_pub=bytes.fromhex(enc_key))
+    # validate BEFORE sealing: a malformed share is a ValueError of its own, never mistaken for a failed v2 seal
+    validate_shared(share["scope"], share["shared"], share.get("project_uuid"))
+    return _deliver(lambda hybrid_pub: build_discovery_leaf(
+        request_uuid=share["request_uuid"], scope=share["scope"], shared=share["shared"],
+        shared_at=share["shared_at"], project_uuid=share.get("project_uuid"),
+        recipient_enc_pub=bytes.fromhex(enc_key), recipient_hybrid_pub=hybrid_pub),
+        enc_key, principal_yobj, hybrid=hybrid,
+        what=f"the discovery share for request {share.get('request_uuid')} to {requester_address}")
 
 
 def validate_discovery_leaf(book: Any, leaf: dict, *, key: bytes, signer: Any) -> Optional[dict]:
@@ -751,7 +830,7 @@ _DEPLOYMENT_FIELDS = ("service_kind", "provider_ref", "endpoint", "status", "ing
                       "project_uuid", "code_book", "service", "deployed_at")
 
 DEPLOYMENT_RECORD_TYPE_DOC = {
-    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.0.0",
+    "$schema": "https://yettagam.net/ytype/1.0.1/schema.json", "$version": "1.1.0",
     "$role": "type-definition", "name": "deployment_record", "label": "Deployment Record",
     "description": "Book-local: what is RUNNING from one of this operator's code books, delivered into "
                    "their own principal book. Minimal cleartext envelope (code_book + delivered_at; "
@@ -761,7 +840,7 @@ DEPLOYMENT_RECORD_TYPE_DOC = {
     "kind": "concrete", "final": False, "singleton": False, "inherits_from": ["/ytypes/base/"],
     "schema": {"type": "object",
                "properties": {"code_book": {"type": "string"}, "delivered_at": {"type": "string"},
-                              "sealed": {"type": "string"}},
+                              "sealed": {"type": "string"}, "scheme": _SCHEME_PROPERTY},
                "required": ["code_book", "delivered_at", "sealed"]},
 }
 
@@ -801,19 +880,21 @@ def deployment_payload(service_yobj: dict) -> dict:
 
 
 def build_deployment_leaf(*, code_book: str, delivered_at: str, payload: dict,
-                          recipient_enc_pub: bytes, service: Optional[str] = None) -> dict:
+                          recipient_enc_pub: bytes, service: Optional[str] = None,
+                          recipient_hybrid_pub: Optional[bytes] = None) -> dict:
     """The `deployment_record` leaf — PUBLIC (book-unsealed) with its facts SEALED to the operator's
     enc_key under `_deployment_ctx(code_book)`. Only `code_book`/`delivered_at` ride cleartext (the first
     is path-inherent, the second lets a poll tell a fresh delivery from an old one without unwrapping).
     The endpoint is sealed deliberately: a public leaf that named another operator's service URL would
-    publish their deployment to anyone who can list the folder."""
+    publish their deployment to anyone who can list the folder. With `recipient_hybrid_pub` the seal is v2 and
+    the leaf records `scheme`."""
     canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    sealed = seal_key_to(canon, recipient_enc_pub, context=_deployment_ctx(code_book))
+    sealed, scheme = _seal_payload(canon, recipient_enc_pub, recipient_hybrid_pub, _deployment_ctx(code_book))
     # A NAMED service (one codebook, several services) gets its own identity, so two leaves at two paths never
     # share a uuid; an unnamed one keeps the uuid it always had.
     ident = f"{code_book}/{service}" if service else code_book
     tag = f"{code_book[:8]}-{service}" if service else code_book[:8]
-    return {
+    return _with_scheme({
         "ytype": DEPLOYMENT_YTYPE, "ytype_label": "Deployment Record",
         "name": f"deployment-{tag}",
         "label": f"deployment of {tag}…",
@@ -821,8 +902,8 @@ def build_deployment_leaf(*, code_book: str, delivered_at: str, payload: dict,
         "uuid": str(uuid5(_DEPLOYMENT_NAMESPACE, ident)), "graph": [],
         "code_book": code_book,
         "delivered_at": delivered_at,
-        "sealed": sealed.hex(),
-    }
+        "sealed": sealed,
+    }, scheme)
 
 
 def open_deployment_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
@@ -839,11 +920,12 @@ def open_deployment_leaf(leaf: dict, recipient_enc_priv: bytes) -> dict:
 
 
 def deliver_deployment(service_yobj: dict, principal_yobj: Optional[dict], owner_address: str, *,
-                       delivered_at: str, verify: Callable[[str, bytes, str], bool]) -> dict:
+                       delivered_at: str, verify: Callable[[str, bytes, str], bool], hybrid: bool = True) -> dict:
     """Seal a deployment's narrowed facts to the OWNER's verified enc_key and return the cleartext
     `deployment_record` leaf (to file into THEIR principal book at `deployment_path`). Raises
     `CorrespondenceDeliveryError` if the verification gate fails — the caller defers rather than sealing a
-    service's address to an unverified key. Same gate + defer contract as the other three lanes."""
+    service's address to an unverified key. Same gate + defer contract, and the same scheme choice and
+    fail-closed rule, as the other three lanes."""
     code_book = str(service_yobj.get("code_book") or "")
     project_uuid = str(service_yobj.get("project_uuid") or "")
     if not code_book or not project_uuid:
@@ -857,10 +939,13 @@ def deliver_deployment(service_yobj: dict, principal_yobj: Optional[dict], owner
             f"cannot deliver the deployment of {code_book} to {owner_address}: principal does not verify, "
             f"the owner is not a verified member, or no enc_key is on file — defer to the human rather "
             f"than sealing a service address to an unverified key")
-    return build_deployment_leaf(code_book=code_book, delivered_at=delivered_at,
-                                 payload=deployment_payload(service_yobj),
-                                 recipient_enc_pub=bytes.fromhex(enc_key),
-                                 service=service_yobj.get("service") or None)
+    payload = deployment_payload(service_yobj)
+    return _deliver(lambda hybrid_pub: build_deployment_leaf(
+        code_book=code_book, delivered_at=delivered_at, payload=payload,
+        recipient_enc_pub=bytes.fromhex(enc_key), service=service_yobj.get("service") or None,
+        recipient_hybrid_pub=hybrid_pub),
+        enc_key, principal_yobj, hybrid=hybrid,
+        what=f"the deployment of {code_book} to {owner_address}")
 
 
 def validate_deployment_leaf(book: Any, leaf: dict, *, key: bytes, signer: Any) -> Optional[dict]:

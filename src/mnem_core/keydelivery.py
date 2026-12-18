@@ -25,7 +25,7 @@ cover is the bootstrap seal (a brand-new joiner has no verified principal yet â€
 """
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from . import keygrants
 from .keywrap import ENC_DERIVATION_MLKEM, ENC_KEY_SCHEME_HYBRID, PUB_V2_LEN
@@ -146,8 +146,8 @@ def _sealing_choice(enc_key: str, record: Optional[dict], *, hybrid: bool, what:
     return key
 
 
-def _seal_fail_closed(seal_v2: Callable[[], dict], seal_v1: Callable[[], dict], hybrid_public: Optional[bytes],
-                      pq: bool, what: str) -> dict:
+def _seal_fail_closed(seal_v2: Callable[[], Any], seal_v1: Callable[[], Any], hybrid_public: Optional[bytes],
+                      pq: bool, what: str) -> Any:
     if hybrid_public is None:
         return seal_v1()
     try:
@@ -158,6 +158,26 @@ def _seal_fail_closed(seal_v2: Callable[[], dict], seal_v1: Callable[[], dict], 
                                    f"carries a PQ-seed encryption key, so it is not sealed v1; defer") from exc
         # [transition] an old-label key that is not a valid ML-KEM key, or a writer without ML-KEM: seal v1
         return seal_v1()
+
+
+def seal_to_recipient(enc_key: str, record: Optional[dict], *, seal_v1: Callable[[], Any],
+                      seal_v2: Callable[[bytes], Any], hybrid: bool = True, what: str) -> Any:
+    """The ONE scheme choice for any sealer that seals to a recipient RECORD (a verified principal, or any record with
+    `enc_key` and `enc_keys[]`): the tier rule and the fail-closed rule of `deliver_key`, for sealers that are not key
+    grants (mail, the inbound email envelope and the correspondence lanes, build plan N3a).
+
+    `seal_v2(hybrid_public)` seals to the chosen 1600-byte key and `seal_v1()` to the X25519 `enc_key`; each returns
+    whatever the caller's record needs, and exactly one result is returned:
+      - a recipient carrying a PQ-seed entry (`carries_pq_seed_entry`): `seal_v2` to its single qualifying PQ-SEED
+        key, else `KeyDeliveryError` (no qualifying PQ-seed key, only an old-label key beside it, `hybrid=False`, or
+        `seal_v2` raising): it is NEVER sealed v1;
+      - a recipient without one: `seal_v2` to a qualifying old-label key [transition], else `seal_v1`; `hybrid=False`
+        forces `seal_v1`, and a `seal_v2` that raises falls back to `seal_v1`.
+    The caller vouches for `record` (a verified principal, or a signed packet that covers `enc_keys[]`); this checks
+    shapes only. `seal_v2` should do the sealing alone: a `ValueError` it raises counts as a failed v2 seal."""
+    hybrid_public = _sealing_choice(enc_key, record, hybrid=hybrid, what=what)
+    return _seal_fail_closed(lambda: seal_v2(hybrid_public), seal_v1, hybrid_public, carries_pq_seed_entry(record),
+                             what)
 
 
 def join_keyring_entry(book_uuid: str, channel, content_key: bytes, recipient: dict, *, hybrid: bool = True,

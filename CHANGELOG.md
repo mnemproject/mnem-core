@@ -6,6 +6,55 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.25.0 — 2026-12-18
+
+- CONTRACT CHANGE, mail and correspondence seal to the recipient's hybrid key (post-quantum build plan N3a, design
+  PD1). Every sealer in `mail`, `envelope` and `correspondence` now takes the recipient's RECORD (its verified
+  principal: `enc_key` and `enc_keys[]`) and chooses the scheme by the N1b rule, through the new
+  `keydelivery.seal_to_recipient(enc_key, record, *, seal_v1, seal_v2, hybrid=True, what)`: v2 (X25519 + ML-KEM-1024,
+  keywrap v2) to the single qualifying PQ-seed key; v2 to an old own-seed key [transition]; v1 only when the
+  recipient publishes no qualifying hybrid key. A recipient carrying ANY PQ-seed entry is NEVER sealed v1: no single
+  qualifying PQ-seed key, only an old-label key beside it, `hybrid=False`, or a failing v2 seal each raise instead
+  (`KeyDeliveryError`; `CorrespondenceDeliveryError` from the lanes, so callers defer as for an unverified principal).
+  No sealer derives or publishes from the old own-seed label.
+  - `mail.seal_mail(plaintext, recipients, *, context, hybrid=True)`: each value is the recipient's record, or its
+    raw 32-byte X25519 key (the pre-N3a shape, sealed v1) [transition: the archivist callers pass records in N3b].
+    One refused recipient refuses the whole message. Returns `{sealed_body, wrapped_keys[, schemes]}`; `schemes`
+    (address -> `x25519+ml-kem-1024/v2`) appears only when a wrap is v2. New `mail.open_mail_record(mail, address,
+    private)` opens by the recorded scheme.
+  - LIMITS, said plainly. (1) A raw 32-byte key is sealed v1 EVEN TO A PQ-NATIVE RECIPIENT: core cannot see the
+    recipient's entry, so the fail-closed rule applies only once the caller passes the recipient's record (the
+    archivist callers move to records in N3b). (2) Every recipient of one mail shares one per-message key, so a mail
+    with a v1 co-recipient is only as strong as its weakest wrap: a v2 wrap to the PQ-native recipient does not
+    protect the body if another recipient's wrap is v1.
+  - `mail` type `$version` 1.1.0 -> **1.2.0**: optional `schemes` map. `build_mail(..., schemes=)` refuses an address
+    that is not a recipient and an unknown scheme; `mail_filer` carries `schemes` through and, for a mail carrying
+    it, supersedes the mailbox's OWN older same-major `mail` type doc (never defines an absent one), filed with the
+    same `file_arikuri` as the mail leaf. The filer output then gains `typedef: {path, kuri, change: "modified"}`
+    (additive; absent when nothing was upgraded) so the caller attests the type leaf in the same anchor.
+  - `envelope.seal_email_body(body_doc, recipient, *, context, hybrid=True)` takes the operator's record (or the
+    raw key, v1) and returns `scheme` for a v2 wrap; `build_email_record(..., scheme=)`. `email` type `$version`
+    1.0.0 -> **1.1.0**: optional `scheme`. `deliver_email` refuses (`EmailDeliveryError`, nothing filed) a record
+    not wrapped v2 for a principal carrying a PQ-seed entry: the `scheme` label AND the `wrapped_key` blob itself
+    (the v2 magic and the exact v2 length), so a v1 wrap labelled v2 is refused too. Raw 32-byte keys passed to
+    `seal_email_body` are sealed v1 until the drain passes the principal (N3b), and `deliver_email` then refuses
+    them for a PQ-seed principal.
+  - `correspondence.deliver_response` / `deliver_relay` / `deliver_discovery` / `deliver_deployment` gain
+    `hybrid=True` and seal by the rule above; `build_*_leaf` gain `recipient_hybrid_pub=` (mechanical: v2 when given,
+    else v1). A v2 leaf records `scheme: "x25519+ml-kem-1024/v2"`; a v1 leaf has no `scheme`, byte-compatible with
+    before. `correspondence_response`, `correspondence_relay`, `discovery_response` and `deployment_record` type
+    `$version` 1.0.0 -> **1.1.0**: optional `scheme`. Their registration (`validate_*_leaf`) is now version-aware
+    (`local_type_state`, as `keygrants._ensure_type`): a principal book holding a 1.0.0 copy is upgraded in place
+    ("modified") instead of refusing the first v2 leaf under strict validation. `deliver_discovery` validates the
+    share before sealing, so a malformed share stays a `ValueError`.
+  - Readers are unchanged in API: every `open_*` already opens by the recorded scheme, so 1.0.0/1.1.0 records open
+    as before, and the 96-byte bundle from the PQ seed (`recipient_keys.bundle_from_pq_seed`) opens v1 and v2 alike.
+- Frozen golden vector `contracts/mail-correspondence-seal-v2.json` (`format: mnem-core/mail-correspondence-seal`,
+  version 2) and its generator `contracts/make_mail_correspondence_seal_v2.py`: each record sealed v2 and v1 (its
+  previous shape) to the counting PQ seed of `pq-seed-identity-v1.json`. The seals are randomised, so
+  `tests/test_n3a_mail_correspondence_seal.py` checks that the frozen records keep opening to their plaintexts with
+  the PQ-seed bundle, validate strictly, and that a fresh build has the same shape and schemes.
+
 ## 0.24.0 — 2026-12-18
 
 - PQ-seed encryption keys (post-quantum design PD1, row PQ2; build plan N1). New module `pq_seed`: an identity's
