@@ -383,7 +383,14 @@ REQUEST_KINDS = ("whitelist_address", "revoke_address", "grant_balance", "create
                  # through the invite is not theirs. target = the invite id; params exactly {invite_id, address[,
                  # reason]}, `address` being the depositing address. It names a deposit, not the invite: closing
                  # the invite would also close the door for a machine that really is the person's. It only narrows.
-                 "decline_machine_deposit")
+                 "decline_machine_deposit",
+                 # a whole namespace DESIGN as one ask: namespaces and books to make, books and empty namespaces to
+                 # move, empty namespaces to retire, seats. target = the base namespace (`/` for the custodian only);
+                 # params exactly {design, base, ops, digest} (`namespace_design.validate_design`). The custodian
+                 # approves exactly the design shown, once; the toolbox checks the requester's seat against the chain
+                 # and builds it one chain write at a time. NON-DELEGABLE (physical.policy.NON_DELEGABLE_KINDS): no
+                 # standing rule may ever approve one.
+                 "design_namespaces")
 
 # Retirement ALIASES — the LEGACY kind name → its NEW fulfilment key.
 # The legacy names were dropped from REQUEST_KINDS in Phase 4 (no new filing accepts them), but the request
@@ -567,9 +574,14 @@ TERMINAL_RESPONSE_STATUSES = ("closed", "rejected")
 #                   move that does not add it there makes it delegable (it joins `decision_policy`'s x:enum): the
 #                   archivist MUST add it, with a not-in-x:enum test, in the PR that moves the pin. Params ride the
 #                   existing `params` object; no property change.
+#   1.24.0 -> 1.25.0 ONE closed-vocabulary change: `kind` gained `design_namespaces` (contract v1, 2026-12-22: one design,
+#                   one request, one approval). It must be non-delegable, which is the archivist's DENY-list to say, as
+#                   for 1.24.0: the PR that moves the pin MUST add it to `physical.policy.NON_DELEGABLE_KINDS`, or it
+#                   joins `decision_policy`'s x:enum. Params ride the existing `params` object ({design, base, ops,
+#                   digest}); no property change.
 REQUEST_LOCAL_TYPE: dict = {
     "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
-    "$version": "1.24.0",
+    "$version": "1.25.0",
     "$role": "type-definition",
     "name": "request",
     "label": "Request",
@@ -618,6 +630,9 @@ REQUEST_LOCAL_TYPE: dict = {
         "use: target = the invite id, params {invite_id[, reason]}. `decline_machine_deposit` says that one deposit "
         "through such an invite is not the person's: target = the invite id, params {invite_id, address[, reason]}. "
         "All five non-delegable. "
+        "`design_namespaces` asks for a whole namespace design at once: target = the base namespace path, params "
+        "{design, base, ops, digest}, the digest covering the other three; the custodian approves that exact "
+        "design; non-delegable. "
         "Permanent governance infrastructure, book-local (no global schema, no YIP)."
     ),
     "kind": "concrete",
@@ -1924,6 +1939,17 @@ def _validate_deliver_message_params(params: Optional[dict], target: Optional[st
                          "address: this book is read by every member)")
 
 
+def _validate_design_namespaces_params(params: Optional[dict], target: Optional[str]) -> None:
+    """`design_namespaces`: params exactly `{design, base, ops, digest}` and `target` equal to `base.path`. The whole
+    shape, its duplicates and its digest are `namespace_design.validate_design`'s, which the design screen and the
+    toolbox call too. NOT checked here (filing has no view of the chain): see that module's docstring."""
+    from .namespace_design import validate_design
+    try:
+        validate_design(params, target)
+    except ValueError as e:
+        raise ValueError(f"design_namespaces {e}") from None
+
+
 #: Params walls whose shape belongs to a module outside mnem-core, registered by that module:
 #: `kind -> validator(params, target)`, which raises `ValueError` to refuse. The archivist's `physical.requests`
 #: registers `file_shelf_records` (its `physical.shelf_filing.validate_params`) when it is imported.
@@ -2045,6 +2071,8 @@ def build_request(kind: str, target: str, requester: str, *, created_at: str,
         _validate_revoke_machine_invite_params(params, target)
     if canonical_kind(kind) == "decline_machine_deposit":
         _validate_decline_machine_deposit_params(params, target, requester)
+    if canonical_kind(kind) == "design_namespaces":
+        _validate_design_namespaces_params(params, target)
 
     # A request's uuid is deterministic in (kind, target, requester, amount) so a resubmitted IDENTICAL ask
     # supersedes rather than duplicates — but a DIFFERENT amount (a distinct grant_balance) gets its own uuid

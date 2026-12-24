@@ -10,7 +10,8 @@ is authoritative: delete the dir and re-clone.
   ops/kilai.py checkout   --as ~/wt-myfork --refish main --to ./src        # whole tree, back to disk
   ops/kilai.py file   --as ~/wt-myfork --branch main --path docs/note.md --data-file ./note.md
   ops/kilai.py rm     --as ~/wt-myfork --branch main --path docs/old.md    # git rm (local only)
-  ops/kilai.py commit --as ~/wt-myfork --branch main -m "edit the note"
+  ops/kilai.py commit --as ~/wt-myfork --branch main -m "edit the note" \\
+                      [--link intent:achieves blake3://… --link rel:references blake3://…]
   ops/kilai.py push   --as ~/wt-myfork --branch main [--on-conflict defer|report|raise]
   ops/kilai.py fetch|branches|log|status|diff|read --as ~/wt-myfork …
   ops/kilai.py serve  --as ~/wt-myfork          # the local read surface (ops/kilai-serve.sh)
@@ -62,6 +63,7 @@ from typing import Optional
 from mnem_core.kilai_stacks import (STATE_FILE, _post_json, _write_state, build_stacks,  # noqa: E402,F401
                              is_shallow, load_state, make_rpc_resilient, save_state, save_worktree,
                              shallow_factory, worktree_state_path)
+from mnem_core.kilai_types import check_commit_graph, commit_link  # noqa: E402
 
 #: Back-compat aliases for this CLI and the ops/ scripts that import them off `kilai` (migrate-flat-records,
 #: migrate-book-registrations, file-request-kilai, refile-whoami). `build_stacks` is the public name now:
@@ -195,6 +197,12 @@ def build_parser() -> argparse.ArgumentParser:
     m = _wt(sub.add_parser("commit", help="snapshot the branch worktree (buffered; off chain)"))
     m.add_argument("--branch", default="main")
     m.add_argument("-m", "--message", required=True)
+    m.add_argument("--link", dest="links", nargs=2, action="append", default=None,
+                   metavar=("PREDICATE", "TARGET"),
+                   help="link the commit to a document, e.g. --link intent:achieves blake3://<plan>. "
+                        "Repeatable. The predicate must be in the closed vocabulary. Stored UNENCRYPTED "
+                        "with the commit: the target is readable without the book key. Not available on a "
+                        "--shallow worktree, which makes no commit to carry it.")
 
     u = _wt(sub.add_parser("push", help="push the fork back to origin (FF or reconcile-by-merge)"))
     u.add_argument("--branch", default="main")
@@ -594,6 +602,13 @@ def main(argv=None) -> int:  # pragma: no cover — live wiring (the class is un
         print(root)
         return 0
     if a.cmd == "commit":
+        try:
+            graph = check_commit_graph([commit_link(p, t) for p, t in a.links or ()])
+        except ValueError as e:
+            raise SystemExit(f"--link refused, nothing committed: {e}") from e
+        if kl.shallow and graph:
+            raise SystemExit("a --shallow worktree makes no commit record, so it cannot carry --link; "
+                             "clone WITHOUT --shallow. Nothing was buffered.")
         if kl.shallow:
             # A shallow worktree has no local commit to make — `file`/`rm` buffer the intent and `push`
             # lands it as ONE delta commit. But the message is still the author's to write, so buffer it
@@ -603,7 +618,7 @@ def main(argv=None) -> int:  # pragma: no cover — live wiring (the class is un
             print(f"buffered for the next push (shallow worktree, no separate commit): {a.message!r}",
                   file=sys.stderr)
             return 0
-        oid = kl.commit(a.branch, a.message, author=_author(signer), committed_at=_now_iso())
+        oid = kl.commit(a.branch, a.message, author=_author(signer), committed_at=_now_iso(), graph=graph)
         save_worktree(a.dep_dir, kl)
         print(oid)
         return 0

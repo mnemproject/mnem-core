@@ -39,7 +39,7 @@ from .kilai_types import (BRANCH_NAME_RE, REFS_HEADS_PREFIX, REFS_PREFIX, REPO_M
                           RESOLUTION_CHOICES, VCS_COMMIT_YTYPE, VCS_MERGE_STATE_YTYPE,
                           VCS_REF_YTYPE, VCS_REPO_YTYPE, VCS_TAG_YTYPE, build_repo_meta,
                           build_vcs_commit, build_vcs_merge_state, build_vcs_ref, build_vcs_tag,
-                          commit_path, ensure_kilai_types, head_path, merge_state_path, tag_path,
+                          check_commit_graph, commit_path, ensure_kilai_types, head_path, merge_state_path, tag_path,
                           worktree_prefix)
 from .book_local_types import book_local_resolver
 from .merge import Conflict, is_ancestor, merge_base, merge_trees, read_commit
@@ -377,12 +377,18 @@ class GitBook:
         return meta
 
     def commit(self, branch: str, message: str, *, author: dict, committed_at: str,
-               allow_empty: bool = False, leaves: Optional[list[Leaf]] = None) -> str:
+               allow_empty: bool = False, leaves: Optional[list[Leaf]] = None,
+               graph: Optional[list] = None) -> str:
         """Snapshot the branch worktree into a vcs commit and advance the ref — commit leaf + ref
         leaf land in ONE root flip (the caller's anchor is the reflog line). Returns the commit
         kuri (the oid). A NON-materialized branch has no worktree to snapshot: pass `leaves` (the
         full branch-relative leaf set — kuris already stored) explicitly; on a materialized branch
-        the worktree is the truth and `leaves` is refused."""
+        the worktree is the truth and `leaves` is refused.
+
+        `graph`: the commit's links, a list of base-type edges (`kilai_types.commit_link` builds one).
+        They are stored UNENCRYPTED with the commit, readable without the book key. A bad edge is refused
+        before anything is written. Links stay on THIS commit: a merge commit made over it has none."""
+        graph = check_commit_graph(graph)                    # first: the snapshot below writes folders
         if not BRANCH_NAME_RE.match(branch):
             raise GitBookError(f"invalid branch name {branch!r}")
         if leaves is None:
@@ -407,7 +413,7 @@ class GitBook:
             generation = parent["generation"] + 1
         commit = build_vcs_commit(self.book.book_uuid, load=self._load, tree_kuri=tree,
                                   parents=parents, generation=generation, author=author,
-                                  message=message, committed_at=committed_at)
+                                  message=message, committed_at=committed_at, graph=graph)
         kuri, size = self._graft(commit)
         assert kuri == yobj_kuri(commit)                     # the oid IS the grafted leaf's kuri
         self._apply(add=[

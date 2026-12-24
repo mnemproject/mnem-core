@@ -23,7 +23,9 @@ from typing import Any, Mapping, Optional
 from uuid import UUID, uuid5
 
 from .book_local_types import define_local_type, local_type_path
+from .cascade import DEFAULT_LEAF_YTYPE
 from .navigate import NotInTree
+from .predicates import validate_graph_predicates
 from .schema import YObjValidationError, validate_yobj
 
 KILAI_NS = UUID("6b1a19ac-5e2f-4c7d-9e88-37a54b21c04e")
@@ -259,9 +261,65 @@ def build_vcs_merge_state(book_uuid: str, *, load, ours_ref: str, ours_commit_ku
     return _validated(yobj, load)
 
 
+# The base type's required `graph[]` fields: exactly what a commit's edge states, no more and no less.
+_EDGE_FIELDS = ("predicate", "ytype", "ytype_label", "yobj", "yobj_label")
+
+
+def commit_link(predicate: str, target: str, *, ytype: str = DEFAULT_LEAF_YTYPE,
+                ytype_label: str = "Document", yobj_label: Optional[str] = None) -> dict:
+    """One `graph[]` edge for a commit, in the base type's shape. `target` is stated as given (a content
+    address pins one version; a lookup path does not). The default type is the one a file in a worktree is
+    filed under; the label defaults to the target's last segment. Checked by `check_commit_graph`."""
+    if yobj_label is None and isinstance(target, str):
+        yobj_label = target.rstrip("/").rsplit("/", 1)[-1].removesuffix(".yobj")
+    return {"predicate": predicate, "ytype": ytype, "ytype_label": ytype_label,
+            "yobj": target, "yobj_label": yobj_label}
+
+
+def check_commit_graph(graph: Optional[list]) -> list:
+    """`graph` as a commit will record it (copied, order kept), or a refusal: `YObjValidationError` for a
+    malformed edge, `UnknownPredicate` for one outside the closed vocabulary (both `ValueError`s).
+
+    Stricter than the base schema alone, because a commit is immutable: an empty or additional edge field is
+    refused, and the shape is checked even where `jsonschema` is not installed. That includes the base
+    type's optional `valid_from` / `valid_until`: no commit link needs a validity window, and accepting one
+    would mean checking its dates. None and [] are the same."""
+    if graph is None:
+        return []
+    if not isinstance(graph, (list, tuple)):
+        raise YObjValidationError(f"commit graph must be a list of edges, not {type(graph).__name__}")
+    edges: list = []
+    for i, edge in enumerate(graph):
+        if not isinstance(edge, Mapping):
+            raise YObjValidationError(f"commit graph[{i}] must be a mapping, not {type(edge).__name__}")
+        unknown = [k for k in edge if k not in _EDGE_FIELDS]
+        if unknown:
+            raise YObjValidationError(f"commit graph[{i}] has field(s) a commit link does not take: {unknown}")
+        for name in _EDGE_FIELDS:
+            value = edge.get(name)
+            if not isinstance(value, str) or not value.strip():
+                raise YObjValidationError(f"commit graph[{i}] needs a non-empty string {name!r}, got {value!r}")
+        edges.append(dict(edge))
+    validate_graph_predicates({"graph": edges})
+    return edges
+
+
 def build_vcs_commit(book_uuid: str, *, load, tree_kuri: str, parents: list, generation: int,
                      author: dict, message: str, committed_at: str,
-                     merge: Optional[dict] = None, stats: Optional[dict] = None) -> dict:
+                     merge: Optional[dict] = None, stats: Optional[dict] = None,
+                     graph: Optional[list] = None) -> dict:
+    """A commit record. `graph` is its outgoing links (see `commit_link`), e.g. `intent:achieves` the plan
+    it carries out and `rel:references` its build record.
+
+    LINKS ARE PUBLIC TO THE STORE: a commit is filed unencrypted, so every edge (predicate, target and
+    label) is readable WITHOUT the book key, as the message and author already are. Do not put in a link
+    what the book is sealed to keep, including the hash of a plaintext that could be guessed.
+
+    The uuid seed does not include `graph` (nor the message): commits differing only in links share a uuid
+    and differ in content address, which is the commit's identity. Without links the record is
+    byte-for-byte what it was before `graph` existed. A link is a statement, not a dependency: clone, push
+    and replication carry the record but do not fetch what it points at."""
+    links = check_commit_graph(graph)
     if "address" not in author or "authored_at" not in author:   # the uuid seed needs both — fail
         raise YObjValidationError("vcs_commit author requires address + authored_at")  # as validation
     uuid = uuid5(KILAI_NS, f"{book_uuid}:vcs:{author['address']}:{author['authored_at']}:{tree_kuri}")
@@ -274,6 +332,8 @@ def build_vcs_commit(book_uuid: str, *, load, tree_kuri: str, parents: list, gen
         yobj["merge"] = merge
     if stats is not None:
         yobj["stats"] = stats
+    if links:
+        yobj["graph"] = links
     return _validated(yobj, load)
 
 

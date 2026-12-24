@@ -6,6 +6,45 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.26.0 — 2026-12-24
+
+- `request` 1.25.0: ONE closed-vocabulary change. `kind` gained `design_namespaces` (contract v1 with its
+  clarifications, 2026-12-22): a person designs a whole namespace tree and sends one request; the custodian approves
+  that exact design once; the toolbox builds it one chain write at a time. `target` is the base namespace path;
+  params are exactly `{design, base, ops, digest}`. No property change. The golden digest of `REQUEST_LOCAL_TYPE`
+  and the kind count (52) change with it.
+  This library only validates the shape. The archivist's delegability is a DENY-list (`NON_DELEGABLE_KINDS` in
+  `physical/policy.py`, with `REQUEST_KINDS` imported from here), so a pin move WITHOUT adding `design_namespaces` to
+  that tuple would make the kind delegable: the archivist MUST add it, with a not-in-`x:enum` test, in the PR that
+  moves the pin.
+- New module `namespace_design` (pure, no I/O): `canonical_json`, `design_digest` (`params.digest`), `tree_digest`
+  (`base.seen`) and `validate_design`. A book's name follows the archivist's existing rule
+  (`[a-z0-9][a-z0-9._-]{0,63}`, never all digits). A seat address is checked in full (checksum, prefix 42) without
+  the optional `scalecodec`, so one account has one accepted spelling. What the custodian is shown (`title`,
+  `display`, `note`) holds no control, line-separator or bidirectional-override character (a note may hold
+  newlines), and a title or display has at least one visible character; a channel is at most 2^53-1; a design never
+  makes its own base. Who may ask, and whether a named channel exists, sits under the base or is empty, are the
+  fulfilment's checks.
+- `move_namespace` in a design takes an optional `with_contents: true` (never `false`: leaving it out is the one way to
+  say no). Without it a namespace moves only while it is empty; with it, what it holds goes too. Added before the
+  first release of the design contract, so its version stays 1. A toolbox that cannot move contents yet still refuses a
+  namespace that is not empty, with or without the field.
+- Frozen vectors `contracts/design-namespaces-v1.json` and their generator, for the other repositories to copy.
+- A kilai commit can carry links. New optional keyword `graph` (a list of base-type `graph[]` edges) on
+  `kilai_types.build_vcs_commit`, `GitBook.commit` and `KilaiLocal.commit`, and a repeatable
+  `--link PREDICATE TARGET` on the kilai CLI's `commit`. New helpers `kilai_types.commit_link` (builds one edge)
+  and `check_commit_graph` (the gate). A malformed edge or a predicate outside the closed vocabulary is refused
+  before anything is written.
+  - NOT a contract change: `graph` is already the base type's field, so `vcs_commit` stays 1.0.0 and a commit
+    without links keeps its exact bytes and address (pinned in `tests/test_kilai_commit_links.py`).
+  - Commit records are stored UNENCRYPTED, so a link's predicate, target and label are readable without the book
+    key, as the message and author already are.
+  - Links stay on the commit they were given to (a merge commit has none), and nothing fetches what they point at.
+    The CLI refuses `--link` on a `--shallow` worktree, which makes no commit record.
+
+- `CloudChain.ensure_funded` raises `ChainError` and sends nothing when the balance cannot be read. It took a failed
+  read for an empty account and paid the whole amount again.
+
 ## 0.25.0 — 2026-12-18
 
 - CONTRACT CHANGE, mail and correspondence seal to the recipient's hybrid key (post-quantum build plan N3a, design

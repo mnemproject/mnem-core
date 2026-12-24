@@ -81,16 +81,15 @@ class CloudChain:
     def client(self) -> MnembookClient:
         return self._c
 
-    # -- reads used for idempotence (never raise a control-flow error; fall back to the write path) --
+    # -- the read a payment rests on --
     def _free_balance(self, addr: str) -> int:
+        """`addr`'s free balance. An account the chain does not know reads as 0; anything that is not a balance
+        RAISES. A failed read must never pass for an empty account: the whole amount would be paid again."""
         try:
             acct = self._c._client.query("System", "Account", [addr])  # noqa: SLF001 — the read surface
-            data = getattr(acct, "value", acct)
-            if isinstance(data, dict):
-                return int(((data.get("data") or {}).get("free")) or 0)
-            return int(getattr(getattr(data, "data", None), "free", 0) or 0)
-        except Exception:  # noqa: BLE001 — unknown balance ⇒ don't skip; take the write path
-            return 0
+            return int(getattr(acct, "value", acct)["data"]["free"])
+        except Exception as e:  # noqa: BLE001
+            raise ChainError(f"could not read the balance of {addr} ({type(e).__name__}): nothing was sent") from e
 
     # -- idempotent seat primitives (each captures the tx hash) --
     def ensure_scribe(self, node: str, *, signer: Any) -> TxResult:
@@ -113,7 +112,7 @@ class CloudChain:
     def ensure_funded(self, dest: str, min_plancks: int, *, signer: Any) -> TxResult:
         """`dest` holds at least `min_plancks` free balance (a fresh 0-balance address must be funded
         before channel ACL adds, else `InvalidNode`). Idempotent: already-funded → SKIP; else transfer
-        exactly the shortfall (keep-alive)."""
+        exactly the shortfall (keep-alive). An unreadable balance RAISES, nothing sent."""
         free = self._free_balance(dest)
         if free >= min_plancks:
             return _tx("transfer_keep_alive", None, skipped=True)

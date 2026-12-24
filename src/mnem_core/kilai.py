@@ -1653,11 +1653,12 @@ class KilaiLocal:
         return sorted(p for p in self.book.leaf_map() if p.startswith(prefix))
 
     def commit(self, branch: str, message: str, *, author: dict, committed_at: str,
-               allow_empty: bool = False) -> str:
+               allow_empty: bool = False, graph: Optional[list] = None) -> str:
         """Snapshot the branch worktree into a vcs commit + advance the ref — pure `GitBook.commit`,
-        buffered on the fork until :meth:`push`. Returns the commit oid."""
+        buffered on the fork until :meth:`push`. Returns the commit oid. `graph` is the commit's links
+        (`kilai_types.commit_link`), stored UNENCRYPTED: see `GitBook.commit`."""
         return self._gitbook().commit(branch, message, author=author, committed_at=committed_at,
-                                      allow_empty=allow_empty)
+                                      allow_empty=allow_empty, graph=graph)
 
     # ---- origin state ----------------------------------------------------------------------------
 

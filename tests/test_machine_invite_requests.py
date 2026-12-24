@@ -25,7 +25,7 @@ def test_the_four_kinds_are_in_the_vocabulary():
     for k in ("invite_machine", "invite_actant", "confirm_machine", "revoke_machine_invite",
               "decline_machine_deposit"):
         assert k in r.REQUEST_KINDS
-    assert r.REQUEST_LOCAL_TYPE["$version"] == "1.24.0"
+    assert r.REQUEST_LOCAL_TYPE["$version"] == "1.25.0"
 
 
 @pytest.mark.parametrize("kind", ["invite_machine", "invite_actant"])
