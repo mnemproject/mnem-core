@@ -6,6 +6,28 @@ mnem-core follows MAJOR.MINOR.PATCH. While MAJOR is 0, any MINOR may change a co
 Modules moved in from the mnem Archivist layer by layer, with their history kept, so every version
 below 0.17.0 is a step of that move rather than a separate feature release.
 
+## 0.27.0 — 2026-12-30
+
+- `request` 1.26.0: ONE closed-vocabulary change. `kind` gained `invite_address`: someone in an archive asks for one
+  address (a new person's, one already in the archive, or their own) to be let into namespaces. `target` is the
+  address; params are exactly `{address, namespaces: [{path, seat: actant|listener}], expires_at, nonce[, reason]}`,
+  one to 32 namespaces. The address has one accepted spelling (prefix 42, checksum checked).
+  `reason` is at most 500 characters and not blank. It may hold newlines, but no other control or line-separator
+  character, and no bidirectional embedding, override or isolate (as a design's `note`). No property change. The
+  golden digest of `REQUEST_LOCAL_TYPE` and the kind count (53) change with it. This library only validates the
+  shape. As for `design_namespaces`, the PR that moves the archivist's pin MUST add the kind to
+  `NON_DELEGABLE_KINDS` in `physical/policy.py`, with a not-in-`x:enum` test, or a standing rule could approve one.
+- `ops.register_join` and `ops.read_correspondence` sign the listings they ask an index for, with the headers
+  `reqauth.list_request_headers` makes. An index run with `INDEX_REQUIRE_LIST_AUTH=1` answers only a signed reader:
+  before this a joiner was told their `/whoami.yobj` was "not projected yet", and a reply was reported as not there.
+  Both now say when the index refused. `read_correspondence._list_folder` takes an optional `sign`, and raises
+  `ListingRefused` on a 401 or 403 where it returned an empty list.
+- `ops.register_join` finishes, and records the deployment, when only the read back of `/whoami.yobj` fails: it says so
+  and exits 0. Before, a `/whoami.yobj` the index did not list stopped it with an error after the chain step had been made.
+- `ops.read_correspondence` opens answers sealed to a born-native identity: its key comes from its PQ words (the vault
+  seat's, or the `pq-words.json` beside a `--keyfile` named `join-keys.json`), and it refuses plainly when they are
+  missing. Before, every answer sealed to it with the post-quantum scheme was reported as one it "could not open".
+
 ## 0.26.0 — 2026-12-24
 
 - `request` 1.25.0: ONE closed-vocabulary change. `kind` gained `design_namespaces` (contract v1 with its

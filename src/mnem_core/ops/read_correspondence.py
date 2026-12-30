@@ -9,7 +9,7 @@ on the request's stable `created_at`, mirroring the custodian's request book): a
 whose `sealed` field is the answer text sealed to your enc_key. This tool reads it — exactly
 `ops/collect-keys.py` adapted to the correspondence tree:
 
-  1. WALK the `/correspondence` shard tree in your principal book via the index's PUBLIC folder listing
+  1. WALK the `/correspondence` shard tree in your principal book via the index's folder listing, signed
      (`GET /books/{pb}/list?folder=<shard>`, one level per call — the index lists direct children only), or
      just the one leaf matching `--request-uuid`;
   2. for each leaf, get a read capability for its kuri via the SIGNED `/authorize-request` endpoint — you
@@ -20,7 +20,7 @@ whose `sealed` field is the answer text sealed to your enc_key. This tool reads 
 
 **Resumable cursor (a SEEN-set, not a water-mark).** A local statefile
 (`<keyfile-dir>/correspondence-cursor.json`, per principal book) records the request uuids already read; each
-poll LISTS the whole shard tree (cheap — an unauthenticated folder GET, no fetch, no decrypt) but only
+poll LISTS the whole shard tree (cheap — a folder GET, no fetch, no decrypt) but only
 FETCHES+unwraps leaves whose uuid is UNSEEN, then records the ones it read. The expensive per-leaf work stays
 O(unread); the cursor is ON by default.
 
@@ -98,8 +98,8 @@ def _misdirect_hint(out: dict, prefix: str = "") -> None:
           f"retry with --index {endpoint}", file=sys.stderr)
 
 
-def _get_json(url: str) -> "tuple[int, dict]":
-    req = urllib.request.Request(url, method="GET")
+def _get_json(url: str, headers: "dict | None" = None) -> "tuple[int, dict]":
+    req = urllib.request.Request(url, headers=headers or {}, method="GET")
     try:
         with urllib.request.urlopen(req) as r:  # noqa: S310 — operator-provided index URL
             return r.status, json.loads(r.read())
@@ -213,7 +213,7 @@ def walk_all_leaves(list_fn: "Callable[[str], list[dict]]",
     sharded leaf wins over a legacy flat twin. Descends every folder the tree actually has; deliberately NOT
     path-pruned, because a leaf is filed by the REQUEST's `created_at` yet the custodian may deliver it
     arbitrarily later and in any order, so a leaf can appear in ANY past shard between polls — no shard is
-    ever provably complete. Listing is a cheap unauthenticated GET (no fetch, no decrypt); the expensive
+    ever provably complete. Listing is a cheap GET (no fetch, no decrypt); the expensive
     per-leaf authorize+fetch+unwrap stays O(unread) via the caller's seen-set. Correctness over list calls."""
     by_uuid: "dict[str, dict]" = {}
     stack = [root_folder]
@@ -240,16 +240,41 @@ def select_unread(entries: "list[dict]", seen: "set[str]") -> "list[dict]":
 
 # ── I/O: folder listing + cursor statefile ──────────────────────────────────────────────────────────────
 
-def _list_folder(index_url: str, principal_book: str, folder: str) -> "list[dict]":
-    """The DIRECT children of `folder` in `principal_book`, via the index's PUBLIC folder listing (one level
-    — the index resolver lists direct children only). Each entry carries `path` (+ `kuri` for leaves);
-    path→kuri is already an unauthenticated read surface (collect-keys relies on the same), so this leaks
-    nothing new — it just gives the kuri to name in the signed `/authorize-request`. Empty on any non-200."""
+class ListingRefused(Exception):
+    """The index would not list the book for this key: nothing is known about what is in it."""
+
+
+def _list_folder(index_url: str, principal_book: str, folder: str, sign=None) -> "list[dict]":
+    """The DIRECT children of `folder` in `principal_book` (one level — the index resolver lists direct children
+    only). Each entry carries `path` (+ `kuri` for leaves), the kuri to name in the signed `/authorize-request`.
+    `sign()` gives the headers of one signed listing (`list_signer`): an index may ask for them. Empty on any
+    other non-200; a refusal raises `ListingRefused`, for it is not the same as no reply."""
     q = urllib.parse.urlencode({"folder": folder})
-    status, out = _get_json(f"{index_url.rstrip('/')}/books/{principal_book}/list?{q}")
+    status, out = _get_json(f"{index_url.rstrip('/')}/books/{principal_book}/list?{q}",
+                            sign() if sign is not None else None)
+    if status in (401, 403):
+        raise ListingRefused(f"the index refused to list {folder} in {principal_book} ({status}): this key may not "
+                             f"read it, or this machine's clock is wrong")
     if status != 200:
         return []
     return list(out.get("entries", []))
+
+
+def list_signer(mnemonic: str, principal_book: str):
+    """`sign()` for `_list_folder`: the headers of one signed listing. The chain key signs one delegation, on the
+    first call; each listing then has its own token from the device key."""
+    made: list = []
+
+    def sign() -> dict:
+        from mnem_core import reqauth
+        if not made:
+            from substrateinterface import Keypair
+            kp = Keypair.create_from_mnemonic(mnemonic, ss58_format=42)
+            made.append((kp.ss58_address, reqauth.signer_delegate(kp)))
+        address, delegate = made[0]
+        return reqauth.list_request_headers(address, delegate, principal_book, route="list", now=int(time.time()),
+                                            nonce=os.urandom(8).hex())
+    return sign
 
 
 def _cursor_file(keyfile: "str | None", override: "str | None") -> str:
@@ -291,7 +316,8 @@ def _save_seen(path: str, store_key: str, seen: "set[str]") -> None:
 
 
 def _find_entry_for_uuid(index_url: str, principal_book: str, request_uuid: str,
-                         created_at: "str | None", root_folder: str = CORRESPONDENCE_FOLDER) -> "dict | None":
+                         created_at: "str | None", root_folder: str = CORRESPONDENCE_FOLDER,
+                         sign=None) -> "dict | None":
     """The one leaf entry for `request_uuid` under `root_folder` — cursor-independent. With `created_at`,
     probe just its day shard + the legacy root; without it, walk the whole tree and match the `<uuid>.yobj`
     basename."""
@@ -299,11 +325,11 @@ def _find_entry_for_uuid(index_url: str, principal_book: str, request_uuid: str,
     if created_at and len(created_at) >= 10:
         day = f"{root_folder}/{created_at[:7]}/{created_at[8:10]}"
         for folder in (day, root_folder):
-            for e in _list_folder(index_url, principal_book, folder):
+            for e in _list_folder(index_url, principal_book, folder, sign):
                 if str(e.get("path", "")).endswith(suffix):
                     return e
         return None
-    for e in walk_all_leaves(lambda f: _list_folder(index_url, principal_book, f), root_folder):
+    for e in walk_all_leaves(lambda f: _list_folder(index_url, principal_book, f, sign), root_folder):
         if str(e.get("path", "")).endswith(suffix):
             return e
     return None
@@ -454,6 +480,47 @@ def vault_defaults(ctx) -> dict:
             "cursor_file": vcli.cursor_path(ctx)}
 
 
+def _words_in(folder: str, stem: str = "") -> "list[str]":
+    """The PQ words kept in `folder`: the current ones, then a rotation's. A file that is none is skipped."""
+    import glob
+    at = os.path.join(folder, stem)
+    out = []
+    for path in [at + "pq-words.json", at + "pq-words.next.json",
+                 *sorted(glob.glob(glob.escape(at) + "pq-words.retired-*.json"), reverse=True)]:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                words = " ".join(str(json.load(fh).get("pq_mnemonic") or "").split())
+        except (OSError, ValueError, AttributeError):
+            continue
+        if words and words not in out:
+            out.append(words)
+    return out
+
+
+def reader_key(ctx, kf: dict, keyfile: "str | None") -> bytes:
+    """The private key the answers open with. A born-native identity's comes from its PQ words, in its vault seat or beside
+    `--keyfile`, and it refuses plainly without them: its join keys hold only the classical half, which opens nothing that
+    is sealed to it (`register_join.reader_private`). A rotation moves the words aside while the join keys keep their enc
+    key, so every phrase kept there is tried; only one that gives that very key is used."""
+    from mnem_core.ops import register_join as rj
+    if not rj.is_born_native(ctx, kf):
+        return rj.reader_private(kf, born_native=False, pq_words=None)
+    from mnem_core import operator_vault as ov
+    from mnem_core.pq_seed import derive_pq_identity
+    kept = _words_in(ov.keys_dir(ctx.root, ctx.deployment, ctx.identity)) if ctx is not None else []
+    path = os.path.abspath(os.path.expanduser(keyfile)) if keyfile else ""
+    if path.endswith("join-keys.json"):
+        kept += _words_in(os.path.dirname(path), os.path.basename(path)[:-len("join-keys.json")])
+    mine = str(kf.get("enc_public_hex") or "").lower()
+    for words in kept:
+        try:
+            if derive_pq_identity(words).x25519_public.hex() == mine:
+                return rj.reader_private(kf, born_native=True, pq_words=words)
+        except ValueError:             # not a phrase at all
+            continue
+    return rj.reader_private(kf, born_native=True, pq_words=kept[0] if kept else None)       # refuses, and says which
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Read a custodian's correspondence reply (operator side).")
     ap.add_argument("--index", default=None,
@@ -514,13 +581,13 @@ def main(argv=None) -> int:
         with open(os.path.expanduser(args.keyfile)) as fh:
             kf = json.load(fh)
     else:
-        kf = {k: vd.get(k) for k in ("enc_private_hex", "sr25519_mnemonic")}
+        kf = {**((ctx.join_keys() or {}) if ctx is not None else {}),
+              **{k: vd.get(k) for k in ("enc_private_hex", "sr25519_mnemonic")}}
     if not kf.get("enc_private_hex"):
         print("no enc_private_hex — the sealed answer is opened with YOUR X25519 private key. Pass "
               "--keyfile, or bind an identity holding keys/join-keys.json.", file=sys.stderr)
         return 2
-    from mnem_core.recipient_keys import recipient_private
-    enc_priv = recipient_private(kf)
+    enc_priv = reader_key(ctx, kf, args.keyfile)
     mnemonic = kf.get("sr25519_mnemonic")
     if not mnemonic:
         print("keyfile has no sr25519_mnemonic — the signed read endpoint authenticates by key possession "
@@ -528,11 +595,16 @@ def main(argv=None) -> int:
         return 2
 
     media = args.media or vd.get("media") or _default_media(args.index)
+    sign = list_signer(mnemonic, args.principal_book)
 
     # ── targeted: the one leaf for --request-uuid (cursor-independent) ───────────────────────────────────
     if args.request_uuid:
-        entry = _find_entry_for_uuid(args.index, args.principal_book, args.request_uuid, args.created_at,
-                                     root_folder)
+        try:
+            entry = _find_entry_for_uuid(args.index, args.principal_book, args.request_uuid, args.created_at,
+                                         root_folder, sign)
+        except ListingRefused as e:
+            print(str(e), file=sys.stderr)
+            return 1
         if entry is None:
             print(f"no {root_folder} leaf for {args.request_uuid} in {args.principal_book} — not "
                   f"answered/routed yet, or wrong uuid.", file=sys.stderr)
@@ -553,7 +625,11 @@ def main(argv=None) -> int:
     prior_seen = _load_seen(cursor_file, store_key)
     seen = set() if args.all else prior_seen           # --all ignores the seen-set for SELECTION only
 
-    entries = walk_all_leaves(lambda f: _list_folder(args.index, args.principal_book, f), root_folder)
+    try:
+        entries = walk_all_leaves(lambda f: _list_folder(args.index, args.principal_book, f, sign), root_folder)
+    except ListingRefused as e:
+        print(str(e), file=sys.stderr)
+        return 1
     to_read = select_unread(entries, seen)
     if not to_read:
         print(f"no new {root_folder} leaves in {args.principal_book}"

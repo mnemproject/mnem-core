@@ -209,9 +209,9 @@ def describe_current_channel(cur, *, rpc_url: str, reachable: bool) -> str:
     return f"currently {int(cur)}"
 
 
-def _http_json(url: str) -> "tuple[int, dict]":
+def _http_json(url: str, headers: "dict | None" = None) -> "tuple[int, dict]":
     try:
-        with urllib.request.urlopen(url, timeout=20) as r:  # noqa: S310 — deployment index URL
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=20) as r:  # noqa: S310 — deployment index URL
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:  # noqa: PERF203
         try:
@@ -252,7 +252,12 @@ def _read_leaf(index: str, media: str, book: str, path: str, mnemonic: str, *,
     from mnem_core import reqauth
     from substrateinterface import Keypair
     kp = Keypair.create_from_mnemonic(mnemonic, ss58_format=42)
-    st, listing = _http_json(f"{index.rstrip('/')}/books/{book}/list?folder={path.rsplit('/', 1)[0] or '/'}")
+    st, listing = _http_json(f"{index.rstrip('/')}/books/{book}/list?folder={path.rsplit('/', 1)[0] or '/'}",
+                             reqauth.list_request_headers(kp.ss58_address, reqauth.signer_delegate(kp), book, route="list",
+                                                          now=int(time.time()), nonce=os.urandom(8).hex()))
+    if st in (401, 403):
+        raise SystemExit(f"the index refused to list {book} ({st}) — this key may not read it yet, or "
+                         f"this machine's clock is wrong ({index})")
     kuri = next((e["kuri"] for e in listing.get("entries", []) if e.get("path") == path
                  and not e.get("is_folder")), None)
     if not kuri:
@@ -783,7 +788,7 @@ def main(argv=None) -> int:
             # 200 with no root) is a fact about the BOOK; everything else is a fact about the network.
             print("  " + describe_book_resolution(ridx, rb))
             print(f"      custodian={corr.get('address')} request_channel={corr.get('request_channel')}")
-        except Exception as e:  # noqa: BLE001 — best-effort verification: never fail the register on a read
+        except (Exception, SystemExit) as e:  # noqa: BLE001 — never fail the register on a read; `_read_leaf` exits
             print(f"  · whoami not readable yet ({type(e).__name__}: {e})")
     elif pbook and not pbook_key:
         print("  · principal-book key not in the Packet-2 keyring (re-join whose keys already delivered) — "

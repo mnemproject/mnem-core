@@ -384,6 +384,13 @@ REQUEST_KINDS = ("whitelist_address", "revoke_address", "grant_balance", "create
                  # reason]}, `address` being the depositing address. It names a deposit, not the invite: closing
                  # the invite would also close the door for a machine that really is the person's. It only narrows.
                  "decline_machine_deposit",
+                 # `invite_address`: someone in the archive asks for ONE ADDRESS to be let into namespaces: a new
+                 # person's, one already in the archive, or their own. target = that address; params exactly {address,
+                 # namespaces: [{path, seat: actant|listener}], expires_at, nonce[, reason]}. The custodian approves by hand.
+                 # A new address gets a link, SEALED to the asker, never in this public leaf, that only it can join
+                 # through; one already in the archive is given the access itself.
+                 # NON-DELEGABLE (physical.policy.NON_DELEGABLE_KINDS): no standing rule may ever approve one.
+                 "invite_address",
                  # a whole namespace DESIGN as one ask: namespaces and books to make, books and empty namespaces to
                  # move, empty namespaces to retire, seats. target = the base namespace (`/` for the custodian only);
                  # params exactly {design, base, ops, digest} (`namespace_design.validate_design`). The custodian
@@ -579,9 +586,14 @@ TERMINAL_RESPONSE_STATUSES = ("closed", "rejected")
 #                   for 1.24.0: the PR that moves the pin MUST add it to `physical.policy.NON_DELEGABLE_KINDS`, or it
 #                   joins `decision_policy`'s x:enum. Params ride the existing `params` object ({design, base, ops,
 #                   digest}); no property change.
+#   1.25.0 -> 1.26.0 ONE closed-vocabulary change: `kind` gained `invite_address` (let one address into
+#                   namespaces: one ask, one approval; a new address gets a link only it can use). It must be non-delegable, which is the
+#                   archivist's DENY-list to say, as for 1.24.0: the PR that moves the pin MUST add it to
+#                   `physical.policy.NON_DELEGABLE_KINDS`, or it joins `decision_policy`'s x:enum. Params ride the
+#                   existing `params` object ({address, namespaces, expires_at, nonce[, reason]}); no property change.
 REQUEST_LOCAL_TYPE: dict = {
     "$schema": "https://yettagam.net/ytype/1.0.1/schema.json",
-    "$version": "1.25.0",
+    "$version": "1.26.0",
     "$role": "type-definition",
     "name": "request",
     "label": "Request",
@@ -630,6 +642,10 @@ REQUEST_LOCAL_TYPE: dict = {
         "use: target = the invite id, params {invite_id[, reason]}. `decline_machine_deposit` says that one deposit "
         "through such an invite is not the person's: target = the invite id, params {invite_id, address[, reason]}. "
         "All five non-delegable. "
+        "`invite_address` asks for one address (a new person's, one already in the archive, or the requester's own) to "
+        "be let into namespaces: target = that address, params {address, namespaces: [{path, seat: actant|listener}], "
+        "expires_at, nonce[, reason]}; a new address gets a link only it can join through, sealed to the requester, never written "
+        "here; non-delegable. "
         "`design_namespaces` asks for a whole namespace design at once: target = the base namespace path, params "
         "{design, base, ops, digest}, the digest covering the other three; the custodian approves that exact "
         "design; non-delegable. "
@@ -1876,6 +1892,68 @@ def _validate_decline_machine_deposit_params(params: Optional[dict], target: Opt
                          f"{REVOKE_MACHINE_INVITE_REASON_MAX} characters")
 
 
+# ---- `invite_address`: let ONE ADDRESS into namespaces ---------------------------------------------------------------
+INVITE_ADDRESS_PARAM_KEYS = frozenset({"address", "namespaces", "expires_at", "nonce"})
+INVITE_ADDRESS_SEATS = ("actant", "listener")
+#: `reason`: the requester's own words to the custodian, optional. Like the whole leaf, it is read by the request book.
+INVITE_ADDRESS_REASON_MAX = 500
+#: The most namespaces one address invite names (the machine invites' own cap).
+INVITE_ADDRESS_MAX_NAMESPACES = MACHINE_INVITE_MAX_NAMESPACES
+
+
+def _validate_invite_address_params(params: Optional[dict], target: Optional[str], requester: Optional[str]) -> None:
+    """`invite_address`: params exactly `{address, namespaces, expires_at, nonce[, reason]}`, `target` the address. `address`: a
+    full chain address in its ONE accepted spelling (prefix 42, checksum checked); it may be the requester's own (they ask
+    for access for themselves). `namespaces`: 1 to 32 of exactly `{path, seat: actant|listener}`, each
+    path once. `expires_at`: a UTC instant `YYYY-MM-DDTHH:MM:SSZ`. `nonce`: 16 to 64 of `A-Z a-z 0-9 _ -`.
+    `reason`: at most 500 characters of the requester's own words, not blank when it is there; newlines are allowed, but
+    no other control or line-separator character, and no bidirectional embedding, override or isolate (as a design's `note`).
+
+    NOT checked here (filing has no view of the chain, the directory or the clock): that the requester is an active
+    address of an active person, whether the address is in the archive already, that each namespace may be granted by an
+    invite, the caps, and that the expiry is at most 7 days on. The toolbox's fulfilment checks each when it acts."""
+    from .app_registry import validate_namespace_path
+    from .namespace_design import _check_shown, _is_address, _is_visible
+    kind = "invite_address"
+    if not isinstance(params, dict):
+        raise ValueError(f"{kind} params is an object {{address, namespaces, expires_at, nonce[, reason]}}")
+    extra, missing = set(params) - INVITE_ADDRESS_PARAM_KEYS - {"reason"}, INVITE_ADDRESS_PARAM_KEYS - set(params)
+    if extra:
+        raise ValueError(f"{kind} params has unknown field(s) {sorted(map(str, extra))} (allowed: "
+                         f"{sorted(INVITE_ADDRESS_PARAM_KEYS | {'reason'})})")
+    if missing:
+        raise ValueError(f"{kind} params is missing {sorted(missing)}")
+    address = params["address"]
+    if not _is_address(address):
+        raise ValueError(f"{kind} params.address is a full chain address (ss58, starting with 5), copied exactly")
+    if target != address:
+        raise ValueError(f"{kind} target must be params.address")
+    ns = params["namespaces"]
+    if not isinstance(ns, list) or not 1 <= len(ns) <= INVITE_ADDRESS_MAX_NAMESPACES:
+        raise ValueError(f"{kind} params.namespaces is a list of 1 to {INVITE_ADDRESS_MAX_NAMESPACES} of {{path, seat}}")
+    seen: set = set()
+    for n in ns:
+        if not isinstance(n, dict) or set(n) != {"path", "seat"}:
+            raise ValueError(f"{kind} params.namespaces holds exactly {{path, seat}} each")
+        if not isinstance(n["path"], str):
+            raise ValueError(f"{kind} params.namespaces[].path is a namespace path (a string)")
+        validate_namespace_path(n["path"])
+        if not isinstance(n["seat"], str) or n["seat"] not in INVITE_ADDRESS_SEATS:
+            raise ValueError(f"{kind} params.namespaces[].seat must be one of {list(INVITE_ADDRESS_SEATS)}")
+        if n["path"] in seen:
+            raise ValueError(f"{kind} params.namespaces names a namespace twice")
+        seen.add(n["path"])
+    if not isinstance(params["expires_at"], str) or not _UTC_Z_RE.match(params["expires_at"]):
+        raise ValueError(f"{kind} params.expires_at is a UTC instant YYYY-MM-DDTHH:MM:SSZ")
+    if not isinstance(params["nonce"], str) or not _NONCE_RE.match(params["nonce"]):
+        raise ValueError(f"{kind} params.nonce is 16 to 64 of A-Z a-z 0-9 _ -")
+    if "reason" in params:
+        reason, where = params["reason"], f"{kind} params.reason"
+        _check_shown(reason, where, most=INVITE_ADDRESS_REASON_MAX, note=True)      # the custodian decides on what is SHOWN
+        if not any(map(_is_visible, reason)):
+            raise ValueError(f"{where} must not be blank: leave it out, or write at least one visible character")
+
+
 # `deliver_message` (organization plan D3): the CLOSED pointer shape. The message itself never rides this leaf.
 DELIVER_MESSAGE_PARAM_KEYS = frozenset({"held_id", "held_sha256", "recipient", "sender", "lane"})
 DELIVER_MESSAGE_LANES = ("agent", "email")
@@ -2071,6 +2149,8 @@ def build_request(kind: str, target: str, requester: str, *, created_at: str,
         _validate_revoke_machine_invite_params(params, target)
     if canonical_kind(kind) == "decline_machine_deposit":
         _validate_decline_machine_deposit_params(params, target, requester)
+    if canonical_kind(kind) == "invite_address":
+        _validate_invite_address_params(params, target, requester)
     if canonical_kind(kind) == "design_namespaces":
         _validate_design_namespaces_params(params, target)
 
